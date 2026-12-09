@@ -3,19 +3,35 @@
 require_once __DIR__ . '/includes/auth.php';
 
 date_default_timezone_set('Asia/Manila');
+
 header('Cache-Control: private, no-store, max-age=0');
 
 $user = require_login();
+
 $role = (string)($user['role_name'] ?? '');
+
+// Automatically open the Department Manager homepage.
+if ($role === 'department_manager') {
+    header(
+        'Location: pages/manager_dashboard.php',
+        true,
+        302
+    );
+    exit;
+}
+
 $userId = (int)($user['id'] ?? 0);
 $name = (string)($user['full_name'] ?? 'User');
 $roleLabel = ucwords(str_replace('_', ' ', $role));
 
-// Dashboard shortcuts.
-// Each destination must enforce its own permissions.
+// ======================================
+// ROLE-BASED DASHBOARD MODULES
+// ======================================
 
 $modules = [
+
     'administrator' => [
+
         'Human Resources' => [
             ['Employees', 'pages/employees.php', 'Employee records'],
             ['Recruitment', 'pages/recruitment.php', 'Job applications'],
@@ -40,11 +56,13 @@ $modules = [
         'Administration' => [
             ['Users & Roles', 'pages/users.php', 'Access management'],
             ['Audit Logs', 'pages/audit_logs.php', 'Activity history'],
-            ['System Check', 'pages/system_check.php', 'Diagnostics']
+            ['System Check', 'pages/system_check.php', 'Diagnostics'],
+            ['End-to-End Testing', 'pages/end_to_end_test.php', 'Payroll testing']
         ]
     ],
 
     'hr_officer' => [
+
         'Human Resources' => [
             ['Employees', 'pages/employees.php', 'Employee records'],
             ['Recruitment', 'pages/recruitment.php', 'Job applications'],
@@ -66,12 +84,13 @@ $modules = [
     ],
 
     'payroll_officer' => [
+
         'Payroll Operations' => [
             ['Salary Settings', 'pages/pay_settings.php', 'Salary basis'],
             ['Payroll', 'pages/payroll.php', 'Generate payroll'],
             ['Payslips', 'pages/payslips.php', 'Review payslips'],
             ['Payroll Approval', 'pages/payroll_approval.php', 'Approval status'],
-            ['Government Contributions', 'pages/government_contributions.php', 'SSS, PhilHealth, Pag-IBIG'],
+            ['Government Contributions', 'pages/government_contributions.php', 'Statutory contributions'],
             ['13th Month Pay', 'pages/thirteenth_month.php', 'Annual estimates'],
             ['Payroll Payments', 'pages/payroll_payments.php', 'Verify payments'],
             ['Reports', 'pages/reports.php', 'Payroll reports'],
@@ -80,22 +99,16 @@ $modules = [
     ],
 
     'finance_officer' => [
+
         'Finance' => [
-            ['Payroll Payments', 'pages/payroll_payments.php', 'Payment verification history'],
+            ['Payroll Payments', 'pages/payroll_payments.php', 'Payment history'],
             ['Benefits', 'pages/benefits.php', 'Employee benefits'],
             ['Payslips', 'pages/payslips.php', 'Authorized payslip view']
         ]
     ],
 
-    'department_manager' => [
-        'Team Overview' => [
-            ['Performance Evaluation', 'pages/performance.php', 'Evaluate your team'],
-            ['Benefits', 'pages/benefits.php', 'My benefit records'],
-            ['Payslips', 'pages/payslips.php', 'My payslips']
-        ]
-    ],
-
     'employee' => [
+
         'My Employee Portal' => [
             ['My Attendance', 'pages/attendance.php', 'Time in / time out'],
             ['My Leave', 'pages/leave.php', 'Leave requests'],
@@ -107,6 +120,7 @@ $modules = [
     ],
 
     'applicant' => [
+
         'Job Application' => [
             ['Job Openings', 'pages/recruitment.php', 'Available positions'],
             ['My Application', 'dashboard.php#application', 'Track application status']
@@ -119,13 +133,14 @@ if (!isset($modules[$role])) {
     exit('Dashboard role is not supported.');
 }
 
-// =====================================
-// DATABASE SCHEMA CHECK
-// =====================================
+// ======================================
+// DATABASE SCHEMA DETECTION
+// ======================================
 
 $schema = [];
 
 try {
+
     $stmt = $pdo->query(
         'SELECT TABLE_NAME, COLUMN_NAME
          FROM information_schema.COLUMNS
@@ -150,11 +165,13 @@ function dhHas(
     string $table,
     array $columns = []
 ): bool {
+
     if (!isset($schema[$table])) {
         return false;
     }
 
     foreach ($columns as $column) {
+
         if (!isset($schema[$table][$column])) {
             return false;
         }
@@ -172,18 +189,12 @@ function dhCount(
     array $required = []
 ): ?int {
 
-    if (!dhHas(
-        $schema,
-        $table,
-        $required
-    )) {
+    if (!dhHas($schema, $table, $required)) {
         return null;
     }
 
-    // All table names and conditions below
-    // are defined in the PHP code.
-
     try {
+
         $stmt = $pdo->prepare(
             "SELECT COUNT(*)
              FROM `$table`
@@ -204,9 +215,9 @@ function dhCount(
     }
 }
 
-// =====================================
+// ======================================
 // CURRENT EMPLOYEE PROFILE
-// =====================================
+// ======================================
 
 $employeeId = 0;
 
@@ -215,7 +226,9 @@ if (dhHas(
     'employees',
     ['id', 'user_id']
 )) {
+
     try {
+
         $stmt = $pdo->prepare(
             'SELECT id
              FROM employees
@@ -225,8 +238,7 @@ if (dhHas(
 
         $stmt->execute([$userId]);
 
-        $employeeId =
-            (int)$stmt->fetchColumn();
+        $employeeId = (int)$stmt->fetchColumn();
 
     } catch (Throwable $e) {
 
@@ -237,9 +249,9 @@ if (dhHas(
     }
 }
 
-// =====================================
-// ROLE-BASED STATISTICS
-// =====================================
+// ======================================
+// DASHBOARD STATISTICS
+// ======================================
 
 $metrics = [];
 
@@ -390,37 +402,6 @@ switch ($role) {
 
         break;
 
-    case 'department_manager':
-
-        $metric(
-            'My Draft Evaluations',
-            'performance_evaluations',
-            "evaluator_user_id = ?
-             AND status = 'Draft'",
-            [$userId],
-            ['evaluator_user_id', 'status']
-        );
-
-        $metric(
-            'Submitted Evaluations',
-            'performance_evaluations',
-            "evaluator_user_id = ?
-             AND status = 'Submitted'",
-            [$userId],
-            ['evaluator_user_id', 'status']
-        );
-
-        $metric(
-            'Needs Revision',
-            'performance_evaluations',
-            "evaluator_user_id = ?
-             AND status = 'Needs Revision'",
-            [$userId],
-            ['evaluator_user_id', 'status']
-        );
-
-        break;
-
     case 'employee':
 
         if ($employeeId > 0) {
@@ -462,9 +443,9 @@ switch ($role) {
         break;
 }
 
-// =====================================
-// APPLICANT STATUS
-// =====================================
+// ======================================
+// APPLICANT APPLICATION STATUS
+// ======================================
 
 $application = null;
 
@@ -481,6 +462,7 @@ if (
         ]
     )
 ) {
+
     try {
 
         $where = dhHas(
@@ -539,10 +521,6 @@ if (
 <link rel="stylesheet" href="css/style.css">
 
 <style>
-/* =====================================
-   ROLE-BASED DASHBOARD
-===================================== */
-
 .dh {
     color: #293b2f;
 }
@@ -566,12 +544,9 @@ if (
     line-height: 1.6;
 }
 
-/* STATISTICS */
-
 .dh-stats {
     display: grid;
-    grid-template-columns:
-        repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 12px;
     margin-bottom: 21px;
 }
@@ -591,8 +566,6 @@ if (
     color: #55745d;
 }
 
-/* MODULE PANELS */
-
 .dh-panel {
     margin-bottom: 16px;
 }
@@ -604,8 +577,7 @@ if (
 
 .dh-grid {
     display: grid;
-    grid-template-columns:
-        repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 11px;
 }
 
@@ -617,9 +589,7 @@ if (
     border-radius: 10px;
     padding: 14px;
     background: #fafcf9;
-    transition:
-        background .15s,
-        border-color .15s;
+    transition: background .15s, border-color .15s;
 }
 
 .dh-link:hover,
@@ -642,8 +612,6 @@ if (
     line-height: 1.5;
 }
 
-/* APPLICATION STATUS */
-
 .dh-chip {
     display: inline-block;
     padding: 5px 10px;
@@ -662,8 +630,6 @@ if (
     line-height: 1.65;
     font-size: 13px;
 }
-
-/* LOGOUT MODAL */
 
 .dh-dlg {
     width: min(440px, 94vw);
@@ -701,18 +667,14 @@ if (
     color: #426a4b;
 }
 
-/* RESPONSIVE */
-
 @media (max-width: 950px) {
 
     .dh-stats {
-        grid-template-columns:
-            repeat(2, minmax(0, 1fr));
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
     .dh-grid {
-        grid-template-columns:
-            repeat(2, minmax(0, 1fr));
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 
@@ -740,15 +702,11 @@ if (
 
 <div class="dashboard-layout">
 
-    <!-- SHARED SIDEBAR -->
-
     <?php
     require __DIR__ . '/includes/sidebar.php';
     ?>
 
     <main class="dashboard-main dh">
-
-        <!-- TOPBAR -->
 
         <header class="topbar">
 
@@ -768,8 +726,6 @@ if (
 
         </header>
 
-        <!-- WELCOME -->
-
         <div class="dh-heading">
 
             <h1>
@@ -782,8 +738,6 @@ if (
             </p>
 
         </div>
-
-        <!-- QUICK STATISTICS -->
 
         <?php if ($metrics): ?>
 
@@ -803,9 +757,7 @@ if (
                         <strong>
                             <?= $item['value'] === null
                                 ? '—'
-                                : number_format(
-                                    $item['value']
-                                ) ?>
+                                : number_format($item['value']) ?>
                         </strong>
 
                     </div>
@@ -816,25 +768,18 @@ if (
 
         <?php endif; ?>
 
-        <!-- EMPLOYEE PROFILE NOTICE -->
-
         <?php if (
             $role === 'employee' &&
             $employeeId === 0
         ): ?>
 
             <p class="dh-note">
-
                 Your login account is not linked
                 to an employee profile yet.
-
                 Contact HR to link your record.
-
             </p>
 
         <?php endif; ?>
-
-        <!-- APPLICANT TRACKER -->
 
         <?php if ($role === 'applicant'): ?>
 
@@ -849,7 +794,6 @@ if (
 
                     <p>
                         <strong>Position:</strong>
-
                         <?= escape(
                             $application['position_applied']
                         ) ?>
@@ -859,7 +803,6 @@ if (
                         <strong>Status:</strong>
 
                         <span class="dh-chip">
-
                             <?= escape(
                                 ucwords(
                                     str_replace(
@@ -869,13 +812,11 @@ if (
                                     )
                                 )
                             ) ?>
-
                         </span>
                     </p>
 
                     <p>
                         <strong>Applied On:</strong>
-
                         <?= escape(
                             $application['applied_at']
                         ) ?>
@@ -884,7 +825,8 @@ if (
                 <?php else: ?>
 
                     <p class="dh-muted">
-                        No application found for your account.
+                        No application found
+                        for your account.
                     </p>
 
                 <?php endif; ?>
@@ -893,17 +835,13 @@ if (
 
         <?php endif; ?>
 
-        <!-- ROLE-BASED MODULES -->
-
         <?php foreach (
             $modules[$role] as $group => $links
         ): ?>
 
             <section class="dh-panel">
 
-                <h2>
-                    <?= escape($group) ?>
-                </h2>
+                <h2><?= escape($group) ?></h2>
 
                 <div class="dh-grid">
 
@@ -936,14 +874,9 @@ if (
         <?php endforeach; ?>
 
         <p class="dh-muted">
-
             Statistics reflect current database records.
-
-            A dash (—) means a table or query is unavailable,
+            A dash (—) means a query or table is unavailable,
             not zero.
-
-            Each module enforces its own permissions.
-
         </p>
 
     </main>
@@ -985,8 +918,8 @@ if (
             >
 
             <button
-                type="submit"
                 class="dh-btn"
+                type="submit"
             >
                 Log Out
             </button>
@@ -998,44 +931,27 @@ if (
 </dialog>
 
 <script>
-// SIDEBAR
-
 document.getElementById(
     'sidebarToggle'
 )?.addEventListener('click', () => {
-
-    document.body.classList.toggle(
-        'collapsed'
-    );
-
+    document.body.classList.toggle('collapsed');
 });
-
-// LOGOUT
 
 document.getElementById(
     'openLogout'
 )?.addEventListener('click', () => {
-
-    document.getElementById(
-        'logoutDialog'
-    )?.showModal();
-
+    document.getElementById('logoutDialog').showModal();
 });
 
 document.getElementById(
     'cancelLogout'
 )?.addEventListener('click', () => {
-
-    document.getElementById(
-        'logoutDialog'
-    )?.close();
-
+    document.getElementById('logoutDialog').close();
 });
 </script>
 
 <?php
-$widget =
-    __DIR__ . '/includes/account_widget.php';
+$widget = __DIR__ . '/includes/account_widget.php';
 
 if (is_file($widget)) {
     require $widget;
