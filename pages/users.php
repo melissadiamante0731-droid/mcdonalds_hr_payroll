@@ -700,50 +700,7 @@ tr[hidden] {
 <body>
 <div class="dashboard-layout">
 
-    <aside class="sidebar">
-        <button
-            class="toggle-btn"
-            id="sidebarToggle"
-            type="button"
-            aria-label="Toggle sidebar"
-        >☰</button>
-
-        <div class="sidebar-brand">HR &amp; Payroll</div>
-
-        <a class="sidebar-item" href="../dashboard.php">
-            <span class="sidebar-icon">⌂</span>
-            <span class="sidebar-text">Dashboard</span>
-        </a>
-
-        <a class="sidebar-item" href="employees.php">
-            <span class="sidebar-icon">♙</span>
-            <span class="sidebar-text">Employees</span>
-        </a>
-
-        <a class="sidebar-item" href="recruitment.php">
-            <span class="sidebar-icon">▤</span>
-            <span class="sidebar-text">Recruitment</span>
-        </a>
-
-        <a class="sidebar-item" href="attendance.php">
-            <span class="sidebar-icon">◷</span>
-            <span class="sidebar-text">Attendance</span>
-        </a>
-
-        <a class="sidebar-item active" href="users.php">
-            <span class="sidebar-icon">⚙</span>
-            <span class="sidebar-text">Users &amp; Roles</span>
-        </a>
-
-        <button
-            class="sidebar-item"
-            id="openLogout"
-            type="button"
-        >
-            <span class="sidebar-icon">⇥</span>
-            <span class="sidebar-text">Log Out</span>
-        </button>
-    </aside>
+    <?php require __DIR__ . '/../includes/sidebar.php'; ?>
 
     <main class="dashboard-main">
 

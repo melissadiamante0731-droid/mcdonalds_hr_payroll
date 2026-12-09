@@ -808,68 +808,7 @@ foreach ($requests as $r) {
 <body>
 <div class="dashboard-layout">
 
-<aside class="sidebar">
-
-    <button
-        class="toggle-btn"
-        id="sidebarToggle"
-        type="button"
-    >☰</button>
-
-    <div class="sidebar-brand">
-        HR &amp; Payroll
-    </div>
-
-    <a class="sidebar-item" href="../dashboard.php">
-        <span class="sidebar-icon">⌂</span>
-        <span class="sidebar-text">Dashboard</span>
-    </a>
-
-    <?php if ($isHR): ?>
-
-        <a class="sidebar-item" href="employees.php">
-            <span class="sidebar-icon">♙</span>
-            <span class="sidebar-text">Employees</span>
-        </a>
-
-        <a class="sidebar-item" href="recruitment.php">
-            <span class="sidebar-icon">▤</span>
-            <span class="sidebar-text">Recruitment</span>
-        </a>
-
-    <?php endif; ?>
-
-    <a class="sidebar-item" href="attendance.php">
-        <span class="sidebar-icon">◷</span>
-        <span class="sidebar-text">
-            <?= $isHR ? 'Attendance' : 'My Attendance' ?>
-        </span>
-    </a>
-
-    <a class="sidebar-item active" href="leave.php">
-        <span class="sidebar-icon">▦</span>
-        <span class="sidebar-text">
-            <?= $isHR ? 'Leave Management' : 'My Leave' ?>
-        </span>
-    </a>
-
-    <?php if ($role === 'administrator'): ?>
-        <a class="sidebar-item" href="users.php">
-            <span class="sidebar-icon">⚙</span>
-            <span class="sidebar-text">Users &amp; Roles</span>
-        </a>
-    <?php endif; ?>
-
-    <button
-        class="sidebar-item"
-        id="openLogout"
-        type="button"
-    >
-        <span class="sidebar-icon">⇥</span>
-        <span class="sidebar-text">Log Out</span>
-    </button>
-
-</aside>
+<?php require __DIR__ . '/../includes/sidebar.php'; ?>
 
 <main class="dashboard-main">
 
