@@ -4,12 +4,11 @@
 // Every module must also enforce its own access rules.
 
 $navRole = (string)($user['role_name'] ?? '');
-$navPage = basename(
-    (string)($_SERVER['SCRIPT_NAME'] ?? '')
-);
+$navPage = basename((string)($_SERVER['SCRIPT_NAME'] ?? ''));
 
 $navBase = '/mcdonalds_hr_payroll/';
 
+// ROLE ACCESS
 $navHR = in_array($navRole, [
     'administrator',
     'hr_officer'
@@ -52,272 +51,217 @@ $navPerformance = in_array($navRole, [
     'employee'
 ], true);
 
-$navItems = [
-    ['dashboard.php', '⌂', 'Dashboard']
+$navAdmin = $navRole === 'administrator';
+
+// THEME
+$navTheme = 'management';
+
+if ($navEmployee) {
+    $navTheme = 'employee';
+} elseif ($navApplicant) {
+    $navTheme = 'applicant';
+}
+
+// NAVIGATION ITEMS
+$navItems = [];
+
+// Dashboard
+$navItems[] = [
+    'dashboard.php',
+    'Dashboard',
+    '⌂'
 ];
 
-// HR MANAGEMENT
-
+// HR MODULES
 if ($navHR) {
-    $navItems[] = [
-        'pages/employees.php',
-        '♙',
-        'Employees'
-    ];
+    $navItems[] = ['pages/employees.php', 'Employees', '♟'];
+    $navItems[] = ['pages/recruitment.php', 'Recruitment', '▤'];
+    $navItems[] = ['pages/attendance.php', 'Attendance', '◷'];
+    $navItems[] = ['pages/leave.php', 'Leave', '▦'];
+    $navItems[] = ['pages/overtime.php', 'Overtime', '◴'];
 }
 
-// RECRUITMENT
-
-if ($navHR || $navApplicant) {
-    $navItems[] = [
-        'pages/recruitment.php',
-        '▤',
-        $navApplicant
-            ? 'Job Openings'
-            : 'Recruitment'
-    ];
+// PAYROLL MODULES
+if ($navRole === 'administrator' || $navRole === 'payroll_officer') {
+    $navItems[] = ['pages/pay_settings.php', 'Salary Settings', '⚙'];
 }
-
-// ATTENDANCE, LEAVE, OVERTIME
-
-if ($navHR || $navEmployee) {
-    $navItems[] = [
-        'pages/attendance.php',
-        '◷',
-        $navEmployee
-            ? 'My Attendance'
-            : 'Attendance'
-    ];
-
-    $navItems[] = [
-        'pages/leave.php',
-        '▦',
-        $navEmployee
-            ? 'My Leave'
-            : 'Leave Management'
-    ];
-
-    $navItems[] = [
-        'pages/overtime.php',
-        '⏱',
-        $navEmployee
-            ? 'My Overtime'
-            : 'Overtime'
-    ];
-}
-
-// PAYROLL
 
 if ($navPayroll) {
-    $navItems[] = [
-        'pages/pay_settings.php',
-        '₱',
-        'Salary Settings'
-    ];
-
-    $navItems[] = [
-        'pages/payroll.php',
-        '▤',
-        'Payroll'
-    ];
-
-    $navItems[] = [
-        'pages/thirteenth_month.php',
-        '₱',
-        '13th Month Pay'
-    ];
+    $navItems[] = ['pages/payroll.php', 'Payroll', '₱'];
 }
-
-// GOVERNMENT CONTRIBUTIONS
 
 if ($navContributions) {
     $navItems[] = [
         'pages/government_contributions.php',
-        '₱',
-        'Government Contributions'
+        'Government Contributions',
+        '₱'
     ];
 }
-
-// BENEFITS
-
-if ($navBenefits) {
-    $navItems[] = [
-        'pages/benefits.php',
-        '✚',
-        ($navEmployee ||
-         $navRole === 'department_manager')
-            ? 'My Benefits'
-            : 'Employee Benefits'
-    ];
-}
-
-// PERFORMANCE
-
-if ($navPerformance) {
-    $navItems[] = [
-        'pages/performance.php',
-        '★',
-        $navEmployee
-            ? 'My Performance'
-            : 'Performance Evaluation'
-    ];
-}
-
-// PAYSLIPS
-
-if (!$navApplicant) {
-    $navItems[] = [
-        'pages/payslips.php',
-        '▣',
-        $navPayroll
-            ? 'Payslip & Review'
-            : 'My Payslips'
-    ];
-}
-
-// APPROVAL
 
 if ($navPayroll) {
     $navItems[] = [
-        'pages/payroll_approval.php',
-        '✓',
-        'Payroll Approval'
+        'pages/thirteenth_month.php',
+        '13th Month Pay',
+        '₱'
     ];
 }
 
-// PAYMENT MANAGEMENT
+if ($navBenefits) {
+    $navItems[] = ['pages/benefits.php', 'Benefits', '✦'];
+}
 
+if ($navPerformance) {
+    $navItems[] = ['pages/performance.php', 'Performance', '★'];
+}
+
+// PAYSLIPS
+if ($navRole !== 'applicant') {
+    $navItems[] = [
+        'pages/payslips.php',
+        $navPayroll ? 'Payslips' : 'My Payslips',
+        '₱'
+    ];
+}
+
+// PAYROLL APPROVAL
+if ($navPayroll) {
+    $navItems[] = [
+        'pages/payroll_approval.php',
+        'Payroll Approval',
+        '✓'
+    ];
+}
+
+// PAYROLL PAYMENTS
 if ($navPayments) {
     $navItems[] = [
         'pages/payroll_payments.php',
-        '₱',
-        'Payroll Payments'
+        'Payroll Payments',
+        '₱'
     ];
 }
 
 // REPORTS
-
 if ($navPayroll) {
-    $navItems[] = [
-        'pages/reports.php',
-        '▥',
-        'Reports & History'
-    ];
+    $navItems[] = ['pages/reports.php', 'Reports', '▥'];
 }
 
-// ADMINISTRATOR
-
-if ($navRole === 'administrator') {
-    $navItems[] = [
-        'pages/users.php',
-        '⚙',
-        'Users & Roles'
-    ];
-
-    $navItems[] = [
-        'pages/audit_logs.php',
-        '◷',
-        'Audit Logs'
-    ];
-
-    $navItems[] = [
-        'pages/system_check.php',
-        '✓',
-        'System Check'
-    ];
-
-    // STEP 17 — NEW
-
+// ADMINISTRATION
+if ($navAdmin) {
+    $navItems[] = ['pages/users.php', 'Users & Roles', '♙'];
+    $navItems[] = ['pages/audit_logs.php', 'Audit Logs', '☷'];
+    $navItems[] = ['pages/system_check.php', 'System Check', '✓'];
     $navItems[] = [
         'pages/end_to_end_test.php',
-        '▣',
-        'End-to-End Testing'
+        'End-to-End Testing',
+        '✓'
     ];
 }
 
 // APPLICANT
-
 if ($navApplicant) {
     $navItems[] = [
-        'dashboard.php#application',
-        '▣',
-        'My Application'
+        'pages/recruitment.php',
+        'My Application',
+        '▤'
     ];
 }
+
+// ACTIVE PAGE CHECK
+$navIsActive = static function (
+    string $path,
+    string $currentPage
+): bool {
+    $targetPage = basename($path);
+
+    return $targetPage === $currentPage;
+};
 ?>
 
-<aside class="sidebar">
+<aside class="sidebar theme-<?= escape($navTheme) ?>" id="mainSidebar">
 
-    <button
-        class="toggle-btn"
-        id="sidebarToggle"
-        type="button"
-        aria-label="Toggle sidebar"
-    >
-        ☰
-    </button>
-
+    <!-- SIDEBAR BRAND -->
     <div class="sidebar-brand">
-        HR &amp; Payroll
+
+        <div class="sidebar-logo">
+            M
+        </div>
+
+        <div class="sidebar-brand-text">
+            <strong>McDonald's</strong>
+            <span>HR &amp; Payroll</span>
+        </div>
+
     </div>
 
-    <?php foreach ($navItems as $item): ?>
+    <!-- SIDEBAR TOGGLE -->
+    <button
+        type="button"
+        class="toggle-btn"
+        id="sidebarToggle"
+        aria-label="Toggle sidebar"
+        title="Toggle sidebar"
+    >
+        <span>☰</span>
+    </button>
 
-        <?php
-        $path = explode(
-            '#',
-            $item[0],
-            2
-        )[0];
+    <!-- NAVIGATION -->
+    <nav class="sidebar-nav" aria-label="Main navigation">
 
-        $active =
-            basename($path) === $navPage &&
-            strpos($item[0], '#') === false;
-        ?>
+        <?php foreach ($navItems as $item): ?>
 
-        <a
-            href="<?= htmlspecialchars(
-                $navBase . $item[0],
-                ENT_QUOTES,
-                'UTF-8'
-            ) ?>"
-            class="sidebar-item<?= $active
-                ? ' active'
-                : '' ?>"
+            <?php
+            $path = (string)$item[0];
+            $label = (string)$item[1];
+            $icon = (string)$item[2];
+
+            $active = $navIsActive($path, $navPage);
+            ?>
+
+            <a
+                href="<?= escape($navBase . $path) ?>"
+                class="sidebar-item<?= $active ? ' active' : '' ?>"
+                <?= $active ? 'aria-current="page"' : '' ?>
+                title="<?= escape($label) ?>"
+            >
+
+                <span class="sidebar-icon" aria-hidden="true">
+                    <?= escape($icon) ?>
+                </span>
+
+                <span class="sidebar-text">
+                    <?= escape($label) ?>
+                </span>
+
+            </a>
+
+        <?php endforeach; ?>
+
+    </nav>
+
+    <!-- SIDEBAR BOTTOM -->
+    <div class="sidebar-bottom">
+
+        <div class="sidebar-divider"></div>
+
+        <!-- SAME LOGOUT BUTTON FOR ALL ROLES -->
+        <button
+            class="sidebar-item logout-sidebar"
+            id="openLogout"
+            type="button"
+            title="Log Out"
         >
 
-            <span class="sidebar-icon">
-                <?= htmlspecialchars(
-                    $item[1],
-                    ENT_QUOTES,
-                    'UTF-8'
-                ) ?>
+            <span class="sidebar-icon" aria-hidden="true">
+                ⇥
             </span>
 
             <span class="sidebar-text">
-                <?= htmlspecialchars(
-                    $item[2],
-                    ENT_QUOTES,
-                    'UTF-8'
-                ) ?>
+                Log Out
             </span>
 
-        </a>
+        </button>
 
-    <?php endforeach; ?>
-
-    <button
-        class="sidebar-item"
-        id="openLogout"
-        type="button"
-    >
-
-        <span class="sidebar-icon">⇥</span>
-
-        <span class="sidebar-text">
-            Log Out
-        </span>
-
-    </button>
+    </div>
 
 </aside>

@@ -16,23 +16,18 @@ if ($role !== 'administrator') {
 
 function logDate(string $s): bool
 {
-    $d = DateTimeImmutable::createFromFormat(
-        '!Y-m-d',
-        $s
-    );
+    $d = DateTimeImmutable::createFromFormat('!Y-m-d', $s);
 
-    return $d !== false &&
-        $d->format('Y-m-d') === $s;
+    return $d !== false && $d->format('Y-m-d') === $s;
 }
 
 function logCsvSafe($value): string
 {
     $s = (string) ($value ?? '');
 
-    return preg_match(
-        '/^[\s\x00-\x1F]*[=+\-@]/u',
-        $s
-    ) ? "'" . $s : $s;
+    return preg_match('/^[\s\x00-\x1F]*[=+\-@]/u', $s)
+        ? "'" . $s
+        : $s;
 }
 
 // =====================================
@@ -73,10 +68,7 @@ $totalPages = 1;
 // =====================================
 
 try {
-    if (
-        strlen($search) > 100 ||
-        strlen($action) > 100
-    ) {
+    if (strlen($search) > 100 || strlen($action) > 100) {
         throw new RuntimeException(
             'Search and action filters are too long.'
         );
@@ -108,9 +100,7 @@ try {
     }
 
     if ($to !== '') {
-        $where[] =
-            'al.created_at < DATE_ADD(?, INTERVAL 1 DAY)';
-
+        $where[] = 'al.created_at < DATE_ADD(?, INTERVAL 1 DAY)';
         $params[] = $to;
     }
 
@@ -142,15 +132,14 @@ try {
             ON u.id = al.actor_user_id
     ';
 
-    // Summary counts.
+    // =================================
+    // SUMMARY STATISTICS
+    // =================================
 
     $stmt = $pdo->prepare(
         'SELECT
             COUNT(*) AS total,
-
-            COUNT(DISTINCT al.actor_user_id)
-                AS actors,
-
+            COUNT(DISTINCT al.actor_user_id) AS actors,
             COALESCE(
                 SUM(
                     CASE
@@ -161,7 +150,6 @@ try {
                 ),
                 0
             ) AS today_count
-
          ' . $joined . $condition
     );
 
@@ -171,14 +159,14 @@ try {
 
     $totalPages = max(
         1,
-        (int) ceil(
-            (int) $stats['total'] / $perPage
-        )
+        (int) ceil((int) $stats['total'] / $perPage)
     );
 
     $page = min($page, $totalPages);
 
-    // Activity history.
+    // =================================
+    // ACTIVITY HISTORY
+    // =================================
 
     $sql = '
         SELECT
@@ -189,13 +177,10 @@ try {
             al.created_at,
             u.full_name AS actor_name,
             u.email AS actor_email
-
         ' . $joined . $condition . '
-
         ORDER BY
             al.created_at DESC,
             al.id DESC
-
         LIMIT ? OFFSET ?
     ';
 
@@ -204,11 +189,7 @@ try {
     $i = 1;
 
     foreach ($params as $p) {
-        $stmt->bindValue(
-            $i++,
-            $p,
-            PDO::PARAM_STR
-        );
+        $stmt->bindValue($i++, $p, PDO::PARAM_STR);
     }
 
     $stmt->bindValue(
@@ -219,9 +200,7 @@ try {
 
     $stmt->bindValue(
         $i,
-        $export
-            ? 0
-            : ($page - 1) * $perPage,
+        $export ? 0 : ($page - 1) * $perPage,
         PDO::PARAM_INT
     );
 
@@ -234,20 +213,14 @@ try {
     // =================================
 
     if ($export) {
-        header(
-            'Content-Type: text/csv; charset=UTF-8'
-        );
+        header('Content-Type: text/csv; charset=UTF-8');
 
         header(
             'Content-Disposition: attachment; filename="audit_logs_' .
-            date('Ymd') .
-            '.csv"'
+            date('Ymd') . '.csv"'
         );
 
-        header(
-            'Cache-Control: private, no-store, max-age=0'
-        );
-
+        header('Cache-Control: private, no-store, max-age=0');
         header('X-Content-Type-Options: nosniff');
 
         echo "\xEF\xBB\xBF";
@@ -267,13 +240,8 @@ try {
             fputcsv($out, [
                 $row['id'],
                 $row['created_at'],
-                logCsvSafe(
-                    $row['actor_name'] ??
-                    'System / Unknown'
-                ),
-                logCsvSafe(
-                    $row['actor_email'] ?? ''
-                ),
+                logCsvSafe($row['actor_name'] ?? 'System / Unknown'),
+                logCsvSafe($row['actor_email'] ?? ''),
                 logCsvSafe($row['action']),
                 logCsvSafe($row['details'])
             ]);
@@ -284,14 +252,16 @@ try {
     }
 
 } catch (Throwable $e) {
-    error_log(
-        'Audit Log page: ' . $e->getMessage()
-    );
+    error_log('Audit Log page: ' . $e->getMessage());
 
     $error = $e instanceof RuntimeException
         ? $e->getMessage()
         : 'Could not load activity logs. Check the audit_logs and users tables.';
 }
+
+// =====================================
+// PAGINATION AND URL
+// =====================================
 
 $query = http_build_query([
     'search' => $search,
@@ -301,6 +271,10 @@ $query = http_build_query([
 ]);
 
 $roleLabel = 'Administrator';
+
+// Clean URL for Clear Filters.
+// Uses the current PHP filename without GET parameters.
+$clearUrl = basename($_SERVER['PHP_SELF']);
 ?>
 
 <!DOCTYPE html>
@@ -309,10 +283,7 @@ $roleLabel = 'Administrator';
 <head>
 <meta charset="UTF-8">
 
-<meta
-    name="viewport"
-    content="width=device-width, initial-scale=1"
->
+<meta name="viewport" content="width=device-width, initial-scale=1">
 
 <meta name="robots" content="noindex,nofollow">
 
@@ -359,8 +330,7 @@ $roleLabel = 'Administrator';
 
 .log-stats {
     display: grid;
-    grid-template-columns:
-        repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 12px;
 }
 
@@ -418,6 +388,10 @@ $roleLabel = 'Administrator';
 .log-btn.alt {
     background: #ecf2ec;
     color: #46684c;
+}
+
+.log-btn:hover {
+    opacity: .88;
 }
 
 .log-actions {
@@ -502,8 +476,7 @@ $roleLabel = 'Administrator';
 
 @media (max-width: 1050px) {
     .log-form {
-        grid-template-columns:
-            repeat(2, minmax(0, 1fr));
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 
@@ -554,6 +527,7 @@ $roleLabel = 'Administrator';
         </header>
 
         <!-- HEADING -->
+
         <div class="log-title">
 
             <div>
@@ -574,10 +548,7 @@ $roleLabel = 'Administrator';
 
         </div>
 
-        <p
-            class="log-muted"
-            style="margin-bottom:15px"
-        >
+        <p class="log-muted" style="margin-bottom:15px">
             This page shows actions already recorded
             in the audit_logs table. Events not logged
             by other modules will not appear here.
@@ -592,6 +563,7 @@ $roleLabel = 'Administrator';
         <?php endif; ?>
 
         <!-- SUMMARY -->
+
         <div class="log-stats">
 
             <div class="log-card log-stat">
@@ -627,18 +599,17 @@ $roleLabel = 'Administrator';
         </div>
 
         <!-- FILTERS -->
+
         <section class="log-card">
 
             <h2 style="font-size:17px;margin:0 0 14px">
                 Filter Activity
             </h2>
 
-            <form method="GET" class="log-form">
+            <form method="GET" action="<?= escape($clearUrl) ?>" class="log-form">
 
                 <div>
-                    <label for="search">
-                        Search
-                    </label>
+                    <label for="search">Search</label>
 
                     <input
                         id="search"
@@ -650,14 +621,10 @@ $roleLabel = 'Administrator';
                 </div>
 
                 <div>
-                    <label for="action">
-                        Action
-                    </label>
+                    <label for="action">Action</label>
 
-                    <select
-                        id="action"
-                        name="action"
-                    >
+                    <select id="action" name="action">
+
                         <option value="">
                             All actions
                         </option>
@@ -666,21 +633,18 @@ $roleLabel = 'Administrator';
 
                             <option
                                 value="<?= escape($a) ?>"
-                                <?= $action === $a
-                                    ? 'selected'
-                                    : '' ?>
+                                <?= $action === $a ? 'selected' : '' ?>
                             >
                                 <?= escape($a) ?>
                             </option>
 
                         <?php endforeach; ?>
+
                     </select>
                 </div>
 
                 <div>
-                    <label for="from">
-                        From
-                    </label>
+                    <label for="from">From</label>
 
                     <input
                         type="date"
@@ -691,9 +655,7 @@ $roleLabel = 'Administrator';
                 </div>
 
                 <div>
-                    <label for="to">
-                        To
-                    </label>
+                    <label for="to">To</label>
 
                     <input
                         type="date"
@@ -703,10 +665,7 @@ $roleLabel = 'Administrator';
                     >
                 </div>
 
-                <button
-                    class="log-btn"
-                    type="submit"
-                >
+                <button class="log-btn" type="submit">
                     Apply
                 </button>
 
@@ -715,12 +674,10 @@ $roleLabel = 'Administrator';
         </section>
 
         <!-- HISTORY -->
+
         <section class="log-card">
 
-            <div
-                class="log-title"
-                style="margin:0 0 10px"
-            >
+            <div class="log-title" style="margin:0 0 10px">
 
                 <div>
                     <h2 style="font-size:17px;margin:0 0 4px">
@@ -736,15 +693,20 @@ $roleLabel = 'Administrator';
 
                 <div class="log-actions">
 
+                    <!-- CLEAR FILTERS -->
+
                     <a
-                        href="audit_logs.php"
+                        href="<?= escape($clearUrl) ?>"
                         class="log-btn alt"
+                        id="clearFilters"
                     >
                         Clear Filters
                     </a>
 
+                    <!-- CSV EXPORT -->
+
                     <a
-                        href="audit_logs.php?<?= escape($query) ?>&amp;export=csv"
+                        href="<?= escape($clearUrl) ?>?<?= escape($query) ?>&amp;export=csv"
                         class="log-btn"
                     >
                         Export CSV
@@ -772,10 +734,7 @@ $roleLabel = 'Administrator';
                     <?php if (!$rows): ?>
 
                         <tr>
-                            <td
-                                colspan="4"
-                                class="log-muted"
-                            >
+                            <td colspan="4" class="log-muted">
                                 No activity found for these filters.
                             </td>
                         </tr>
@@ -787,9 +746,7 @@ $roleLabel = 'Administrator';
                         <tr>
 
                             <td>
-                                <?= escape(
-                                    $row['created_at']
-                                ) ?>
+                                <?= escape($row['created_at']) ?>
 
                                 <div class="log-muted">
                                     #<?= (int) $row['id'] ?>
@@ -805,25 +762,19 @@ $roleLabel = 'Administrator';
                                 </strong>
 
                                 <div class="log-muted">
-                                    <?= escape(
-                                        $row['actor_email'] ?? ''
-                                    ) ?>
+                                    <?= escape($row['actor_email'] ?? '') ?>
                                 </div>
                             </td>
 
                             <td>
                                 <span class="log-label">
-                                    <?= escape(
-                                        $row['action']
-                                    ) ?>
+                                    <?= escape($row['action']) ?>
                                 </span>
                             </td>
 
                             <td>
                                 <?= nl2br(
-                                    escape(
-                                        $row['details'] ?? ''
-                                    )
+                                    escape($row['details'] ?? '')
                                 ) ?>
                             </td>
 
@@ -838,6 +789,7 @@ $roleLabel = 'Administrator';
             </div>
 
             <!-- PAGINATION -->
+
             <div class="log-pages">
 
                 <span class="log-muted">
@@ -854,7 +806,7 @@ $roleLabel = 'Administrator';
 
                         <a
                             class="log-btn alt"
-                            href="audit_logs.php?<?= escape($query) ?>&amp;page=<?= $page - 1 ?>"
+                            href="<?= escape($clearUrl) ?>?<?= escape($query) ?>&amp;page=<?= $page - 1 ?>"
                         >
                             Previous
                         </a>
@@ -865,7 +817,7 @@ $roleLabel = 'Administrator';
 
                         <a
                             class="log-btn alt"
-                            href="audit_logs.php?<?= escape($query) ?>&amp;page=<?= $page + 1 ?>"
+                            href="<?= escape($clearUrl) ?>?<?= escape($query) ?>&amp;page=<?= $page + 1 ?>"
                         >
                             Next
                         </a>
@@ -883,19 +835,14 @@ $roleLabel = 'Administrator';
 </div>
 
 <!-- LOGOUT DIALOG -->
-<dialog
-    id="logoutDialog"
-    class="log-dialog"
->
+
+<dialog id="logoutDialog" class="log-dialog">
 
     <h3>Confirm Logout</h3>
 
     <p>Are you sure you want to log out?</p>
 
-    <div
-        class="log-actions"
-        style="justify-content:flex-end"
-    >
+    <div class="log-actions" style="justify-content:flex-end">
 
         <button
             type="button"
@@ -905,10 +852,7 @@ $roleLabel = 'Administrator';
             Cancel
         </button>
 
-        <form
-            action="../logout.php"
-            method="POST"
-        >
+        <form action="../logout.php" method="POST">
 
             <input
                 type="hidden"
@@ -916,10 +860,7 @@ $roleLabel = 'Administrator';
                 value="<?= escape(csrf_token()) ?>"
             >
 
-            <button
-                type="submit"
-                class="log-btn"
-            >
+            <button type="submit" class="log-btn">
                 Log Out
             </button>
 
@@ -930,36 +871,55 @@ $roleLabel = 'Administrator';
 </dialog>
 
 <script>
-document.getElementById(
-    'sidebarToggle'
-)?.addEventListener('click', () => {
+
+// =====================================
+// SIDEBAR TOGGLE
+// =====================================
+
+document.getElementById('sidebarToggle')
+?.addEventListener('click', () => {
     document.body.classList.toggle('collapsed');
 });
 
-document.getElementById(
-    'openLogout'
-)?.addEventListener('click', () => {
-    document.getElementById(
-        'logoutDialog'
-    ).showModal();
+// =====================================
+// LOGOUT DIALOG
+// =====================================
+
+document.getElementById('openLogout')
+?.addEventListener('click', () => {
+    document.getElementById('logoutDialog')?.showModal();
 });
 
-document.getElementById(
-    'cancelLogout'
-)?.addEventListener('click', () => {
-    document.getElementById(
-        'logoutDialog'
-    ).close();
+document.getElementById('cancelLogout')
+?.addEventListener('click', () => {
+    document.getElementById('logoutDialog')?.close();
 });
+
+// =====================================
+// CLEAR AUDIT LOG FILTERS
+// =====================================
+
+document.getElementById('clearFilters')
+?.addEventListener('click', function(event) {
+
+    event.preventDefault();
+
+    // Remove all GET parameters and return
+    // to the clean Audit Logs page.
+    window.location.replace(window.location.pathname);
+
+});
+
 </script>
 
 <?php
-$widget =
-    __DIR__ . '/../includes/account_widget.php';
+
+$widget = __DIR__ . '/../includes/account_widget.php';
 
 if (is_file($widget)) {
     require $widget;
 }
+
 ?>
 
 </body>

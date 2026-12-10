@@ -1,4 +1,3 @@
-
 <?php
 require_once __DIR__ . '/../includes/auth.php';
 
@@ -280,6 +279,7 @@ function mgrValue(?int $number): string
 <html lang="en">
 
 <head>
+
 <meta charset="UTF-8">
 
 <meta
@@ -296,15 +296,35 @@ function mgrValue(?int $number): string
 <link rel="stylesheet" href="../css/style.css">
 
 <style>
-/* DEPARTMENT MANAGER DESIGN */
+
+/* =====================================
+   DEPARTMENT MANAGER THEME
+   MCDONALD'S RED + CHARCOAL
+===================================== */
 
 .mgr {
-    color: #2c4031;
+    --mgr-primary: #DA291C;
+    --mgr-primary-dark: #B51F16;
+    --mgr-primary-light: #FCEAE8;
+
+    --mgr-charcoal: #292929;
+    --mgr-text: #333333;
+    --mgr-muted: #777777;
+
+    --mgr-border: #E8E8E8;
+    --mgr-background: #F7F7F7;
+    --mgr-white: #FFFFFF;
+
+    color: var(--mgr-text);
 }
 
 .mgr * {
     box-sizing: border-box;
 }
+
+/* =====================================
+   TOP HEADER
+===================================== */
 
 .mgr-header {
     margin: 24px 0 18px;
@@ -312,112 +332,167 @@ function mgrValue(?int $number): string
 
 .mgr-header h1 {
     font-size: 27px;
+    font-weight: 800;
+    color: var(--mgr-charcoal);
     margin: 0 0 7px;
 }
 
 .mgr-muted {
     font-size: 13px;
-    color: #718174;
+    color: var(--mgr-muted);
     line-height: 1.6;
 }
 
 .mgr-chip {
     display: inline-block;
-    padding: 7px 12px;
+    padding: 8px 13px;
     border-radius: 99px;
-    background: #e7f1e9;
-    color: #466d50;
+
+    background: var(--mgr-primary-light);
+    color: var(--mgr-primary-dark);
+
+    border: 1px solid #F3D0CC;
+
     font-weight: 700;
     font-size: 12px;
+
     margin-top: 12px;
 }
 
-/* STATISTICS */
+/* =====================================
+   STATISTICS
+===================================== */
 
 .mgr-grid {
     display: grid;
+
     grid-template-columns:
         repeat(3, minmax(0, 1fr));
+
     gap: 12px;
     margin-bottom: 17px;
 }
 
 .mgr-card {
-    background: #fff;
-    border: 1px solid #e1e9e2;
+    background: var(--mgr-white);
+
+    border: 1px solid var(--mgr-border);
     border-radius: 13px;
+
     padding: 18px;
     margin-bottom: 15px;
+
+    box-shadow:
+        0 2px 8px rgba(0, 0, 0, 0.025);
 }
 
 .mgr-grid .mgr-card {
     margin-bottom: 0;
+    border-top: 3px solid var(--mgr-primary);
 }
 
 .mgr-number {
     display: block;
-    font-size: 26px;
+
+    font-size: 27px;
     font-weight: 800;
-    color: #53745d;
-    margin-top: 6px;
+
+    color: var(--mgr-primary);
+
+    margin-top: 7px;
 }
 
 .mgr-card h2 {
     font-size: 17px;
+    font-weight: 800;
+
+    color: var(--mgr-charcoal);
+
     margin: 0 0 12px;
 }
 
-/* NOTICE */
+/* =====================================
+   NOTICE
+===================================== */
 
 .mgr-alert {
-    background: #fff4e6;
-    color: #795d35;
-    border: 1px solid #efdec3;
+    background: #FFF4E6;
+    color: #795D35;
+
+    border: 1px solid #EFDEC3;
+
     padding: 13px 15px;
     border-radius: 9px;
+
     font-size: 13px;
     margin-bottom: 15px;
+
     line-height: 1.6;
 }
 
-/* QUICK ACTIONS */
+/* =====================================
+   QUICK ACTIONS
+===================================== */
 
 .mgr-actions {
     display: grid;
+
     grid-template-columns:
         repeat(3, minmax(0, 1fr));
+
     gap: 12px;
 }
 
 .mgr-link {
     display: block;
-    padding: 15px;
+
+    padding: 16px;
+
     border-radius: 10px;
-    border: 1px solid #dfe9e0;
-    background: #f9fcfa;
-    color: #35583f;
+    border: 1px solid var(--mgr-border);
+
+    background: #FAFAFA;
+
+    color: var(--mgr-charcoal);
     text-decoration: none;
+
+    transition:
+        background .2s ease,
+        border-color .2s ease,
+        transform .2s ease;
 }
 
 .mgr-link:hover,
 .mgr-link:focus-visible {
-    background: #edf5ee;
-    border-color: #9dbda4;
+    background: var(--mgr-primary-light);
+    border-color: var(--mgr-primary);
+
+    transform: translateY(-2px);
+
+    outline: none;
 }
 
 .mgr-link strong {
     display: block;
-    margin-bottom: 4px;
+
+    margin-bottom: 5px;
+
     font-size: 13px;
+    font-weight: 800;
+
+    color: var(--mgr-primary-dark);
 }
 
 .mgr-link small {
     font-size: 12px;
-    color: #708175;
+    color: var(--mgr-muted);
+
     line-height: 1.5;
 }
 
-/* TEAM DIRECTORY */
+/* =====================================
+   TEAM DIRECTORY
+===================================== */
 
 .mgr-scroll {
     overflow-x: auto;
@@ -426,71 +501,120 @@ function mgrValue(?int $number): string
 .mgr-table {
     width: 100%;
     min-width: 650px;
+
     border-collapse: collapse;
 }
 
 .mgr-table th,
 .mgr-table td {
     padding: 12px 10px;
+
     text-align: left;
-    border-bottom: 1px solid #edf1ed;
+
+    border-bottom: 1px solid #EEEEEE;
+
     font-size: 12.5px;
     vertical-align: middle;
 }
 
 .mgr-table th {
-    background: #f7faf7;
-    color: #617666;
+    background: #F7F7F7;
+
+    color: var(--mgr-charcoal);
+
+    font-weight: 800;
+}
+
+.mgr-table tbody tr:hover {
+    background: #FFF9F8;
+}
+
+.mgr-table td strong {
+    color: var(--mgr-charcoal);
 }
 
 .mgr-tag {
     display: inline-block;
-    background: #e9f2eb;
-    color: #4a7054;
+
+    background: var(--mgr-primary-light);
+    color: var(--mgr-primary-dark);
+
+    border: 1px solid #F3D0CC;
+
     border-radius: 30px;
+
     font-size: 11px;
     font-weight: 700;
+
     padding: 5px 9px;
 }
 
-/* LOGOUT MODAL */
+/* =====================================
+   LOGOUT MODAL
+===================================== */
 
 .mgr-dialog {
     width: min(440px, 94vw);
+
     padding: 23px;
+
     border-radius: 14px;
-    border: 1px solid #dce6dd;
+
+    border: 1px solid var(--mgr-border);
+}
+
+.mgr-dialog h2 {
+    color: var(--mgr-charcoal);
 }
 
 .mgr-dialog::backdrop {
-    background: rgba(14, 28, 17, .56);
+    background: rgba(0, 0, 0, .56);
 }
 
 .mgr-buttons {
     display: flex;
+
     justify-content: flex-end;
+
     gap: 9px;
     margin-top: 17px;
 }
 
 .mgr-btn {
-    background: #64876c;
-    color: #fff;
+    background: var(--mgr-primary);
+    color: #FFFFFF;
+
     border: 0;
+
     padding: 10px 15px;
+
     border-radius: 9px;
+
     font: inherit;
     font-size: 13px;
+
     cursor: pointer;
     font-weight: 700;
+
+    transition: background .2s ease;
+}
+
+.mgr-btn:hover {
+    background: var(--mgr-primary-dark);
 }
 
 .mgr-btn.alt {
-    background: #edf3ee;
-    color: #416b4b;
+    background: #EEEEEE;
+    color: var(--mgr-charcoal);
 }
 
-/* RESPONSIVE */
+.mgr-btn.alt:hover {
+    background: #DDDDDD;
+}
+
+/* =====================================
+   RESPONSIVE DESIGN
+===================================== */
 
 @media (max-width: 800px) {
 
@@ -511,7 +635,20 @@ function mgrValue(?int $number): string
     .mgr-header h1 {
         font-size: 23px;
     }
+
+    .mgr-card {
+        padding: 15px;
+    }
+
+    .mgr-number {
+        font-size: 25px;
+    }
+
+    .mgr-buttons {
+        flex-wrap: wrap;
+    }
 }
+
 </style>
 
 </head>
@@ -531,6 +668,7 @@ function mgrValue(?int $number): string
         <header class="topbar">
 
             <div>
+
                 <strong>
                     McDonald's San Pedro Bayan
                 </strong>
@@ -538,6 +676,7 @@ function mgrValue(?int $number): string
                 <div class="mgr-muted">
                     HR &amp; Payroll Management System
                 </div>
+
             </div>
 
             <span class="role-tag">
@@ -561,8 +700,10 @@ function mgrValue(?int $number): string
             </p>
 
             <span class="mgr-chip">
+
                 My Department:
                 <?= escape($departmentName) ?>
+
             </span>
 
         </div>
@@ -633,7 +774,9 @@ function mgrValue(?int $number): string
                     href="benefits.php"
                 >
 
-                    <strong>My Benefits</strong>
+                    <strong>
+                        My Benefits
+                    </strong>
 
                     <small>
                         View your assigned
@@ -647,7 +790,9 @@ function mgrValue(?int $number): string
                     href="payslips.php"
                 >
 
-                    <strong>My Payslips</strong>
+                    <strong>
+                        My Payslips
+                    </strong>
 
                     <small>
                         View your own
@@ -667,10 +812,12 @@ function mgrValue(?int $number): string
             <h2>My Team Directory</h2>
 
             <p class="mgr-muted">
+
                 Only active employees assigned to your department
                 are displayed. Evaluation details are limited to
                 evaluations you created. No salaries or sensitive
                 contact details are shown.
+
             </p>
 
             <?php if (
@@ -679,9 +826,11 @@ function mgrValue(?int $number): string
             ): ?>
 
                 <p class="mgr-muted">
+
                     Link your Manager login to an employee
                     record with an assigned department
                     to view team members.
+
                 </p>
 
             <?php else: ?>
@@ -691,13 +840,17 @@ function mgrValue(?int $number): string
                     <table class="mgr-table">
 
                         <thead>
+
                             <tr>
+
                                 <th>Employee ID</th>
                                 <th>Full Name</th>
                                 <th>Position</th>
                                 <th>Last Evaluation</th>
                                 <th>Average Rating</th>
+
                             </tr>
+
                         </thead>
 
                         <tbody>
@@ -713,11 +866,13 @@ function mgrValue(?int $number): string
                                     </td>
 
                                     <td>
+
                                         <strong>
                                             <?= escape(
                                                 $member['full_name']
                                             ) ?>
                                         </strong>
+
                                     </td>
 
                                     <td>
@@ -728,21 +883,27 @@ function mgrValue(?int $number): string
                                     </td>
 
                                     <td>
+
                                         <span class="mgr-tag">
+
                                             <?= escape(
                                                 $member['latest_status']
                                                 ?? 'Not evaluated'
                                             ) ?>
+
                                         </span>
+
                                     </td>
 
                                     <td>
+
                                         <?= $member['average_rating'] === null
                                             ? '—'
                                             : number_format(
                                                 (float)$member['average_rating'],
                                                 2
                                             ) . ' / 5' ?>
+
                                     </td>
 
                                 </tr>
@@ -752,13 +913,17 @@ function mgrValue(?int $number): string
                             <?php if (!$team): ?>
 
                                 <tr>
+
                                     <td
                                         colspan="5"
                                         class="mgr-muted"
                                     >
+
                                         No active employees assigned
                                         to your department yet.
+
                                     </td>
+
                                 </tr>
 
                             <?php endif; ?>
@@ -774,9 +939,11 @@ function mgrValue(?int $number): string
         </section>
 
         <p class="mgr-muted">
+
             HR handles final performance reviews.
             Payroll processing, salary settings and
             payment management are restricted.
+
         </p>
 
     </main>
@@ -831,6 +998,7 @@ function mgrValue(?int $number): string
 </dialog>
 
 <script>
+
 // Highlight Dashboard in the sidebar.
 
 document.querySelector(
@@ -868,14 +1036,17 @@ document.getElementById(
     ).close();
 
 });
+
 </script>
 
 <?php
+
 $widget = __DIR__ . '/../includes/account_widget.php';
 
 if (is_file($widget)) {
     require $widget;
 }
+
 ?>
 
 </body>

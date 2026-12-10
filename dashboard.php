@@ -3,35 +3,25 @@
 require_once __DIR__ . '/includes/auth.php';
 
 date_default_timezone_set('Asia/Manila');
-
 header('Cache-Control: private, no-store, max-age=0');
 
 $user = require_login();
 
 $role = (string)($user['role_name'] ?? '');
-
-// Automatically open the Department Manager homepage.
-if ($role === 'department_manager') {
-    header(
-        'Location: pages/manager_dashboard.php',
-        true,
-        302
-    );
-    exit;
-}
-
 $userId = (int)($user['id'] ?? 0);
 $name = (string)($user['full_name'] ?? 'User');
 $roleLabel = ucwords(str_replace('_', ' ', $role));
 
-// ======================================
-// ROLE-BASED DASHBOARD MODULES
-// ======================================
+// Redirect Department Manager
+if ($role === 'department_manager') {
+    header('Location: pages/manager_dashboard.php', true, 302);
+    exit;
+}
+
+// ROLE-BASED MODULES
 
 $modules = [
-
     'administrator' => [
-
         'Human Resources' => [
             ['Employees', 'pages/employees.php', 'Employee records'],
             ['Recruitment', 'pages/recruitment.php', 'Job applications'],
@@ -41,7 +31,6 @@ $modules = [
             ['Benefits', 'pages/benefits.php', 'Benefit enrollments'],
             ['Performance', 'pages/performance.php', 'Staff evaluations']
         ],
-
         'Payroll & Finance' => [
             ['Salary Settings', 'pages/pay_settings.php', 'Employee salaries'],
             ['Payroll', 'pages/payroll.php', 'Generate cutoffs'],
@@ -52,7 +41,6 @@ $modules = [
             ['Payroll Payments', 'pages/payroll_payments.php', 'Payment history'],
             ['Reports', 'pages/reports.php', 'Export reports']
         ],
-
         'Administration' => [
             ['Users & Roles', 'pages/users.php', 'Access management'],
             ['Audit Logs', 'pages/audit_logs.php', 'Activity history'],
@@ -62,17 +50,15 @@ $modules = [
     ],
 
     'hr_officer' => [
-
         'Human Resources' => [
             ['Employees', 'pages/employees.php', 'Employee records'],
             ['Recruitment', 'pages/recruitment.php', 'Job applications'],
             ['Attendance', 'pages/attendance.php', 'Time records'],
             ['Leave', 'pages/leave.php', 'Leave requests'],
-            ['Overtime', 'pages/overtime.php', 'OT requests'],
+            ['Overtime', 'pages/overtime.php', 'Overtime requests'],
             ['Benefits', 'pages/benefits.php', 'Benefit enrollments'],
             ['Performance', 'pages/performance.php', 'HR review']
         ],
-
         'Payroll Reports' => [
             ['Payroll', 'pages/payroll.php', 'Cutoff overview'],
             ['Payslips', 'pages/payslips.php', 'Payroll review'],
@@ -84,7 +70,6 @@ $modules = [
     ],
 
     'payroll_officer' => [
-
         'Payroll Operations' => [
             ['Salary Settings', 'pages/pay_settings.php', 'Salary basis'],
             ['Payroll', 'pages/payroll.php', 'Generate payroll'],
@@ -99,7 +84,6 @@ $modules = [
     ],
 
     'finance_officer' => [
-
         'Finance' => [
             ['Payroll Payments', 'pages/payroll_payments.php', 'Payment history'],
             ['Benefits', 'pages/benefits.php', 'Employee benefits'],
@@ -108,19 +92,18 @@ $modules = [
     ],
 
     'employee' => [
-
         'My Employee Portal' => [
-            ['My Attendance', 'pages/attendance.php', 'Time in / time out'],
-            ['My Leave', 'pages/leave.php', 'Leave requests'],
-            ['My Overtime', 'pages/overtime.php', 'Overtime requests'],
-            ['My Benefits', 'pages/benefits.php', 'Enrolled benefits'],
-            ['My Performance', 'pages/performance.php', 'Reviewed results'],
-            ['My Payslips', 'pages/payslips.php', 'Salary history']
+            ['My Profile', 'dashboard.php#my-profile', 'Personal and employment information'],
+            ['My Attendance', 'pages/attendance.php', 'View my time records'],
+            ['My Leave', 'pages/leave.php', 'Submit and track leave requests'],
+            ['My Overtime', 'pages/overtime.php', 'View overtime requests'],
+            ['My Benefits', 'pages/benefits.php', 'View enrolled benefits'],
+            ['My Performance', 'pages/performance.php', 'View reviewed evaluations'],
+            ['My Payslips', 'pages/payslips.php', 'View salary history']
         ]
     ],
 
     'applicant' => [
-
         'Job Application' => [
             ['Job Openings', 'pages/recruitment.php', 'Available positions'],
             ['My Application', 'dashboard.php#application', 'Track application status']
@@ -133,45 +116,32 @@ if (!isset($modules[$role])) {
     exit('Dashboard role is not supported.');
 }
 
-// ======================================
 // DATABASE SCHEMA DETECTION
-// ======================================
 
 $schema = [];
 
 try {
-
     $stmt = $pdo->query(
         'SELECT TABLE_NAME, COLUMN_NAME
          FROM information_schema.COLUMNS
          WHERE TABLE_SCHEMA = DATABASE()'
     );
 
-    foreach (
-        $stmt->fetchAll(PDO::FETCH_ASSOC) as $col
-    ) {
-        $schema[$col['TABLE_NAME']]
-               [$col['COLUMN_NAME']] = true;
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $column) {
+        $schema[$column['TABLE_NAME']][$column['COLUMN_NAME']] = true;
     }
-
 } catch (Throwable $e) {
-    error_log(
-        'Dashboard schema: ' . $e->getMessage()
-    );
+    error_log('Dashboard schema: ' . $e->getMessage());
 }
 
-function dhHas(
-    array $schema,
-    string $table,
-    array $columns = []
-): bool {
+// DATABASE HELPER FUNCTIONS
 
+function dhHas(array $schema, string $table, array $columns = []): bool {
     if (!isset($schema[$table])) {
         return false;
     }
 
     foreach ($columns as $column) {
-
         if (!isset($schema[$table][$column])) {
             return false;
         }
@@ -188,17 +158,13 @@ function dhCount(
     array $params = [],
     array $required = []
 ): ?int {
-
     if (!dhHas($schema, $table, $required)) {
         return null;
     }
 
     try {
-
         $stmt = $pdo->prepare(
-            "SELECT COUNT(*)
-             FROM `$table`
-             WHERE $where"
+            "SELECT COUNT(*) FROM `$table` WHERE $where"
         );
 
         $stmt->execute($params);
@@ -206,52 +172,97 @@ function dhCount(
         return (int)$stmt->fetchColumn();
 
     } catch (Throwable $e) {
-
-        error_log(
-            'Dashboard count: ' . $e->getMessage()
-        );
-
+        error_log('Dashboard count: ' . $e->getMessage());
         return null;
     }
 }
 
-// ======================================
-// CURRENT EMPLOYEE PROFILE
-// ======================================
+// EMPLOYEE PROFILE
 
 $employeeId = 0;
+$employeeProfile = null;
 
-if (dhHas(
-    $schema,
-    'employees',
-    ['id', 'user_id']
-)) {
-
+if (
+    $role === 'employee' &&
+    dhHas($schema, 'employees', [
+        'id',
+        'user_id',
+        'employee_code',
+        'full_name',
+        'email',
+        'department_id',
+        'position_id',
+        'hire_date',
+        'employment_type',
+        'employment_status'
+    ])
+) {
     try {
+        $hasDepartments = dhHas(
+            $schema,
+            'departments',
+            ['id', 'department_name']
+        );
+
+        $hasPositions = dhHas(
+            $schema,
+            'positions',
+            ['id', 'position_name']
+        );
+
+        $departmentJoin = $hasDepartments
+            ? 'LEFT JOIN departments d ON d.id = e.department_id'
+            : '';
+
+        $positionJoin = $hasPositions
+            ? 'LEFT JOIN positions p ON p.id = e.position_id'
+            : '';
+
+        $departmentColumn = $hasDepartments
+            ? 'd.department_name'
+            : 'NULL';
+
+        $positionColumn = $hasPositions
+            ? 'p.position_name'
+            : 'NULL';
+
+        $phoneColumn = dhHas($schema, 'employees', ['phone'])
+            ? 'e.phone'
+            : 'NULL';
 
         $stmt = $pdo->prepare(
-            'SELECT id
-             FROM employees
-             WHERE user_id = ?
-             LIMIT 1'
+            "SELECT
+                e.id,
+                e.employee_code,
+                e.full_name,
+                e.email,
+                $phoneColumn AS phone,
+                e.hire_date,
+                e.employment_type,
+                e.employment_status,
+                $departmentColumn AS department_name,
+                $positionColumn AS position_name
+             FROM employees e
+             $departmentJoin
+             $positionJoin
+             WHERE e.user_id = ?
+             LIMIT 1"
         );
 
         $stmt->execute([$userId]);
 
-        $employeeId = (int)$stmt->fetchColumn();
+        $employeeProfile = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+
+        if ($employeeProfile) {
+            $employeeId = (int)$employeeProfile['id'];
+        }
 
     } catch (Throwable $e) {
-
-        error_log(
-            'Dashboard employee: ' .
-            $e->getMessage()
-        );
+        error_log('Dashboard employee profile: ' . $e->getMessage());
     }
 }
 
-// ======================================
-// DASHBOARD STATISTICS
-// ======================================
+// DASHBOARD METRICS
 
 $metrics = [];
 
@@ -280,59 +291,38 @@ switch ($role) {
 
     case 'administrator':
 
-        $metric(
-            'Active Employees',
-            'employees',
-            'deleted_at IS NULL',
-            [],
-            ['deleted_at']
-        );
+        if (dhHas($schema, 'employees', ['employment_status'])) {
+            $metric(
+                'Active Employees',
+                'employees',
+                "employment_status = 'Active'",
+                [],
+                ['employment_status']
+            );
+        }
 
-        $metric(
-            'Draft Cutoffs',
-            'payroll_periods',
-            "status = 'Draft'",
-            [],
-            ['status']
-        );
+        $metric('Draft Cutoffs', 'payroll_periods', "status = 'Draft'", [], ['status']);
 
-        $metric(
-            'For HR Review',
-            'performance_evaluations',
-            "status = 'Submitted'",
-            [],
-            ['status']
-        );
+        $metric('For HR Review', 'performance_evaluations', "status = 'Submitted'", [], ['status']);
 
-        $metric(
-            'Finalized Cutoffs',
-            'payroll_periods',
-            "status = 'Finalized'",
-            [],
-            ['status']
-        );
+        $metric('Finalized Cutoffs', 'payroll_periods', "status = 'Finalized'", [], ['status']);
 
         break;
 
     case 'hr_officer':
 
-        $metric(
-            'Active Employees',
-            'employees',
-            'deleted_at IS NULL',
-            [],
-            ['deleted_at']
-        );
+        if (dhHas($schema, 'employees', ['employment_status'])) {
+            $metric(
+                'Active Employees',
+                'employees',
+                "employment_status = 'Active'",
+                [],
+                ['employment_status']
+            );
+        }
 
-        $metric(
-            'Leave Records',
-            'leave_requests'
-        );
-
-        $metric(
-            'Overtime Records',
-            'overtime_requests'
-        );
+        $metric('Leave Records', 'leave_requests');
+        $metric('Overtime Records', 'overtime_requests');
 
         $metric(
             'For HR Review',
@@ -346,26 +336,11 @@ switch ($role) {
 
     case 'payroll_officer':
 
-        $metric(
-            'Draft Cutoffs',
-            'payroll_periods',
-            "status = 'Draft'",
-            [],
-            ['status']
-        );
+        $metric('Draft Cutoffs', 'payroll_periods', "status = 'Draft'", [], ['status']);
 
-        $metric(
-            'Finalized Cutoffs',
-            'payroll_periods',
-            "status = 'Finalized'",
-            [],
-            ['status']
-        );
+        $metric('Finalized Cutoffs', 'payroll_periods', "status = 'Finalized'", [], ['status']);
 
-        $metric(
-            'Payroll Records',
-            'payroll_records'
-        );
+        $metric('Payroll Records', 'payroll_records');
 
         $metric(
             'Contribution Drafts',
@@ -379,26 +354,11 @@ switch ($role) {
 
     case 'finance_officer':
 
-        $metric(
-            'Finalized Cutoffs',
-            'payroll_periods',
-            "status = 'Finalized'",
-            [],
-            ['status']
-        );
+        $metric('Finalized Cutoffs', 'payroll_periods', "status = 'Finalized'", [], ['status']);
 
-        $metric(
-            'Paid Cutoffs',
-            'payroll_periods',
-            "status = 'Paid'",
-            [],
-            ['status']
-        );
+        $metric('Paid Cutoffs', 'payroll_periods', "status = 'Paid'", [], ['status']);
 
-        $metric(
-            'Payment Verifications',
-            'payroll_payment_verifications'
-        );
+        $metric('Payment Verifications', 'payroll_payment_verifications');
 
         break;
 
@@ -433,8 +393,7 @@ switch ($role) {
             $metric(
                 'Reviewed Evaluations',
                 'performance_evaluations',
-                "employee_id = ?
-                 AND status = 'Reviewed'",
+                "employee_id = ? AND status = 'Reviewed'",
                 [$employeeId],
                 ['employee_id', 'status']
             );
@@ -443,33 +402,22 @@ switch ($role) {
         break;
 }
 
-// ======================================
-// APPLICANT APPLICATION STATUS
-// ======================================
+// APPLICANT APPLICATION
 
 $application = null;
 
 if (
     $role === 'applicant' &&
-    dhHas(
-        $schema,
-        'job_applications',
-        [
-            'user_id',
-            'position_applied',
-            'application_status',
-            'applied_at'
-        ]
-    )
+    dhHas($schema, 'job_applications', [
+        'user_id',
+        'position_applied',
+        'application_status',
+        'applied_at'
+    ])
 ) {
-
     try {
 
-        $where = dhHas(
-            $schema,
-            'job_applications',
-            ['deleted_at']
-        )
+        $deletedCondition = dhHas($schema, 'job_applications', ['deleted_at'])
             ? 'AND deleted_at IS NULL'
             : '';
 
@@ -480,287 +428,279 @@ if (
                 applied_at
              FROM job_applications
              WHERE user_id = ?
-             $where
+             $deletedCondition
              ORDER BY applied_at DESC
              LIMIT 1"
         );
 
         $stmt->execute([$userId]);
 
-        $application =
-            $stmt->fetch(PDO::FETCH_ASSOC)
-            ?: null;
+        $application = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
 
     } catch (Throwable $e) {
-
-        error_log(
-            'Dashboard application: ' .
-            $e->getMessage()
-        );
+        error_log('Dashboard application: ' . $e->getMessage());
     }
 }
+
+// PROFILE VALUES
+
+$profileDepartment = $employeeProfile['department_name'] ?? 'Not assigned';
+$profilePosition = $employeeProfile['position_name'] ?? 'Not assigned';
+$profilePhone = $employeeProfile['phone'] ?? '';
+
+// ROLE THEMES
+
+$themeClass = 'dh-theme-management';
+
+if ($role === 'employee') {
+    $themeClass = 'dh-theme-employee';
+} elseif ($role === 'applicant') {
+    $themeClass = 'dh-theme-applicant';
+}
+
+// METRIC ICONS
+
+$metricIcons = [
+    'Active Employees' => '♟',
+    'Draft Cutoffs' => '▣',
+    'For HR Review' => '☷',
+    'Finalized Cutoffs' => '✓',
+    'Leave Records' => '▦',
+    'Overtime Records' => '◷',
+    'Payroll Records' => '₱',
+    'Contribution Drafts' => '₱',
+    'Paid Cutoffs' => '₱',
+    'Payment Verifications' => '✓',
+    'My Attendance Records' => '◷',
+    'My Leave Requests' => '▦',
+    'My Overtime Requests' => '◷',
+    'Reviewed Evaluations' => '★'
+];
+
+// MODULE ICONS
+
+$moduleIcons = [
+    'Employees' => '♟',
+    'Recruitment' => '▤',
+    'Job Openings' => '▤',
+    'My Application' => '▤',
+    'Attendance' => '◷',
+    'My Attendance' => '◷',
+    'Leave' => '▦',
+    'My Leave' => '▦',
+    'Overtime' => '◴',
+    'My Overtime' => '◴',
+    'Benefits' => '✦',
+    'My Benefits' => '✦',
+    'Performance' => '★',
+    'My Performance' => '★',
+    'Payroll' => '₱',
+    'Payslips' => '₱',
+    'My Payslips' => '₱',
+    'Salary Settings' => '⚙',
+    'Reports' => '▥',
+    'Users & Roles' => '♙',
+    'Audit Logs' => '☷',
+    'System Check' => '✓',
+    'End-to-End Testing' => '✓',
+    'Payroll Approval' => '✓',
+    'Government Contributions' => '₱',
+    '13th Month Pay' => '₱',
+    'Payroll Payments' => '₱'
+];
 ?>
 
 <!DOCTYPE html>
 <html lang="en">
 
 <head>
-<meta charset="UTF-8">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
 
-<meta
-    name="viewport"
-    content="width=device-width, initial-scale=1"
->
+    <title>Dashboard | McDonald's San Pedro Bayan</title>
 
-<meta name="robots" content="noindex,nofollow">
-
-<title>
-    Dashboard | McDonald's San Pedro Bayan
-</title>
-
-<link rel="stylesheet" href="css/style.css">
-
-<style>
-.dh {
-    color: #293b2f;
-}
-
-.dh * {
-    box-sizing: border-box;
-}
-
-.dh-heading {
-    margin: 24px 0 17px;
-}
-
-.dh-heading h1 {
-    margin: 0 0 5px;
-    font-size: 27px;
-}
-
-.dh-muted {
-    color: #718176;
-    font-size: 13px;
-    line-height: 1.6;
-}
-
-.dh-stats {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 12px;
-    margin-bottom: 21px;
-}
-
-.dh-stat,
-.dh-panel {
-    background: #fff;
-    border: 1px solid #e0e9e2;
-    border-radius: 13px;
-    padding: 19px;
-}
-
-.dh-stat strong {
-    display: block;
-    font-size: 26px;
-    margin-top: 8px;
-    color: #55745d;
-}
-
-.dh-panel {
-    margin-bottom: 16px;
-}
-
-.dh-panel h2 {
-    margin: 0 0 14px;
-    font-size: 17px;
-}
-
-.dh-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 11px;
-}
-
-.dh-link {
-    display: block;
-    text-decoration: none;
-    color: inherit;
-    border: 1px solid #e0e9e2;
-    border-radius: 10px;
-    padding: 14px;
-    background: #fafcf9;
-    transition: background .15s, border-color .15s;
-}
-
-.dh-link:hover,
-.dh-link:focus-visible {
-    background: #eef5ef;
-    border-color: #a7c3ae;
-}
-
-.dh-link strong {
-    display: block;
-    font-size: 13px;
-    color: #355840;
-    margin-bottom: 4px;
-}
-
-.dh-link span {
-    display: block;
-    font-size: 12px;
-    color: #748175;
-    line-height: 1.5;
-}
-
-.dh-chip {
-    display: inline-block;
-    padding: 5px 10px;
-    border-radius: 25px;
-    background: #e9f1ea;
-    color: #486e51;
-    font-size: 12px;
-    font-weight: 700;
-}
-
-.dh-note {
-    padding: 14px;
-    background: #f7faf7;
-    border: 1px solid #e0e9e2;
-    border-radius: 10px;
-    line-height: 1.65;
-    font-size: 13px;
-}
-
-.dh-dlg {
-    width: min(440px, 94vw);
-    padding: 22px;
-    border: 1px solid #dce7de;
-    border-radius: 14px;
-}
-
-.dh-dlg::backdrop {
-    background: rgba(19, 34, 22, .55);
-}
-
-.dh-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 9px;
-    flex-wrap: wrap;
-    margin-top: 17px;
-}
-
-.dh-btn {
-    border: 0;
-    border-radius: 9px;
-    padding: 10px 15px;
-    background: #62846a;
-    color: #fff;
-    font: inherit;
-    font-size: 13px;
-    font-weight: 700;
-    cursor: pointer;
-}
-
-.dh-btn.alt {
-    background: #ecf3ed;
-    color: #426a4b;
-}
-
-@media (max-width: 950px) {
-
-    .dh-stats {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .dh-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-}
-
-@media (max-width: 600px) {
-
-    .dh-stats,
-    .dh-grid {
-        grid-template-columns: 1fr;
-    }
-
-    .dh-panel,
-    .dh-stat {
-        padding: 15px;
-    }
-
-    .dh-heading h1 {
-        font-size: 23px;
-    }
-}
-</style>
-
+    <link rel="stylesheet" href="css/style.css">
 </head>
 
-<body>
+<body class="dashboard-page role-<?= escape($role) ?>">
 
 <div class="dashboard-layout">
 
-    <?php
-    require __DIR__ . '/includes/sidebar.php';
-    ?>
+    <?php require __DIR__ . '/includes/sidebar.php'; ?>
 
-    <main class="dashboard-main dh">
+    <main class="dashboard-main dh <?= escape($themeClass) ?>">
 
-        <header class="topbar">
+        <!-- TOPBAR -->
 
-            <div>
-                <strong>
-                    McDonald's San Pedro Bayan
-                </strong>
+        <header class="topbar dh-topbar">
 
-                <div class="dh-muted">
-                    HR &amp; Payroll Management System
-                </div>
+            <div class="dh-brand-info">
+                <strong>McDonald's San Pedro Bayan</strong>
+                <span>HR &amp; Payroll Management System</span>
             </div>
 
-            <span class="role-tag">
-                <?= escape($roleLabel) ?>
-            </span>
+            <div class="dh-user-area">
+                <span class="dh-user-avatar">●</span>
+                <span><?= escape($roleLabel) ?></span>
+            </div>
 
         </header>
 
+        <!-- WELCOME BANNER -->
+
+        <section class="dh-hero">
+
+            <div class="dh-hero-content">
+
+                <span class="dh-eyebrow">
+                    McDonald's HR &amp; Payroll System
+                </span>
+
+                <h1>Welcome, <?= escape($name) ?>!</h1>
+
+                <p>
+                    <?php if ($role === 'applicant'): ?>
+
+                        Track your application and stay updated on your journey.
+
+                    <?php elseif ($role === 'employee'): ?>
+
+                        Together, we make McDonald's great!
+
+                    <?php else: ?>
+
+                        Manage your workforce and keep operations running smoothly.
+
+                    <?php endif; ?>
+                </p>
+
+            </div>
+
+            <div class="dh-arches" aria-hidden="true">M</div>
+
+        </section>
+
+        <!-- DASHBOARD HEADING -->
+
         <div class="dh-heading">
 
-            <h1>
-                Welcome, <?= escape($name) ?>!
-            </h1>
+            <div>
+                <h2>Dashboard Overview</h2>
 
-            <p class="dh-muted">
-                Your <?= escape($roleLabel) ?> dashboard
-                · <?= escape(date('F j, Y')) ?>
-            </p>
+                <p>
+                    <?= escape($roleLabel) ?> · <?= escape(date('F j, Y')) ?>
+                </p>
+            </div>
+
+            <span class="dh-date">● System Overview</span>
 
         </div>
 
-        <?php if ($metrics): ?>
+        <!-- EMPLOYEE PROFILE -->
 
-            <section
-                class="dh-stats"
-                aria-label="Dashboard statistics"
-            >
+        <?php if ($role === 'employee'): ?>
 
-                <?php foreach ($metrics as $item): ?>
+            <?php if ($employeeProfile): ?>
 
-                    <div class="dh-stat">
+                <section class="dh-panel dh-profile" id="my-profile">
 
-                        <span class="dh-muted">
-                            <?= escape($item['title']) ?>
+                    <div class="dh-section-heading">
+
+                        <div>
+                            <span class="dh-section-kicker">
+                                PERSONAL INFORMATION
+                            </span>
+
+                            <h2>My Employee Profile</h2>
+                        </div>
+
+                        <span class="dh-employee-code">
+                            <?= escape($employeeProfile['employee_code']) ?>
                         </span>
 
-                        <strong>
-                            <?= $item['value'] === null
-                                ? '—'
-                                : number_format($item['value']) ?>
-                        </strong>
+                    </div>
+
+                    <div class="dh-profile-grid">
+
+                        <?php
+
+                        $profileFields = [
+                            'Full Name' => $employeeProfile['full_name'],
+                            'Email Address' => $employeeProfile['email'],
+                            'Phone Number' => $profilePhone ?: 'Not provided',
+                            'Department' => $profileDepartment ?: 'Not assigned',
+                            'Position' => $profilePosition ?: 'Not assigned',
+                            'Hire Date' => $employeeProfile['hire_date'],
+                            'Employment Type' => $employeeProfile['employment_type'],
+                            'Employment Status' => $employeeProfile['employment_status']
+                        ];
+
+                        foreach ($profileFields as $label => $value):
+
+                        ?>
+
+                            <div class="dh-profile-item">
+
+                                <span><?= escape($label) ?></span>
+
+                                <strong>
+                                    <?= escape((string)$value) ?>
+                                </strong>
+
+                            </div>
+
+                        <?php endforeach; ?>
 
                     </div>
+
+                </section>
+
+            <?php else: ?>
+
+                <div class="dh-note">
+
+                    <strong>Employee profile not linked.</strong>
+
+                    <p>
+                        Please contact HR or the Administrator to link your account to an employee record.
+                    </p>
+
+                </div>
+
+            <?php endif; ?>
+
+        <?php endif; ?>
+
+        <!-- DASHBOARD STATISTICS -->
+
+        <?php if ($metrics): ?>
+
+            <section class="dh-stats" aria-label="Dashboard statistics">
+
+                <?php foreach ($metrics as $index => $item): ?>
+
+                    <article class="dh-stat dh-stat-<?= $index % 4 ?>">
+
+                        <div class="dh-stat-icon">
+                            <?= escape($metricIcons[$item['title']] ?? '●') ?>
+                        </div>
+
+                        <div class="dh-stat-content">
+
+                            <span><?= escape($item['title']) ?></span>
+
+                            <strong>
+                                <?= $item['value'] === null
+                                    ? '—'
+                                    : number_format($item['value']) ?>
+                            </strong>
+
+                            <small>Current records</small>
+
+                        </div>
+
+                    </article>
 
                 <?php endforeach; ?>
 
@@ -768,66 +708,89 @@ if (
 
         <?php endif; ?>
 
-        <?php if (
-            $role === 'employee' &&
-            $employeeId === 0
-        ): ?>
+        <!-- EMPLOYEE PROFILE NOTICE -->
 
-            <p class="dh-note">
-                Your login account is not linked
-                to an employee profile yet.
-                Contact HR to link your record.
-            </p>
+        <?php if ($role === 'employee' && $employeeId === 0): ?>
+
+            <div class="dh-note">
+
+                Your employee account is not yet linked to an employee profile.
+                Some personal records may not be available until HR completes the linking process.
+
+            </div>
 
         <?php endif; ?>
 
+        <!-- APPLICANT APPLICATION -->
+
         <?php if ($role === 'applicant'): ?>
 
-            <section
-                class="dh-panel"
-                id="application"
-            >
+            <section class="dh-panel dh-application" id="application">
 
-                <h2>My Application</h2>
+                <div class="dh-section-heading">
+
+                    <div>
+                        <span class="dh-section-kicker">RECRUITMENT</span>
+                        <h2>My Application</h2>
+                    </div>
+
+                    <span class="dh-status-label">
+                        <?= $application ? 'APPLICATION FOUND' : 'NO APPLICATION' ?>
+                    </span>
+
+                </div>
 
                 <?php if ($application): ?>
 
-                    <p>
-                        <strong>Position:</strong>
-                        <?= escape(
-                            $application['position_applied']
-                        ) ?>
-                    </p>
+                    <div class="dh-application-details">
 
-                    <p>
-                        <strong>Status:</strong>
+                        <div>
+                            <span>Position Applied</span>
 
-                        <span class="dh-chip">
-                            <?= escape(
-                                ucwords(
-                                    str_replace(
-                                        '_',
-                                        ' ',
-                                        $application['application_status']
+                            <strong>
+                                <?= escape($application['position_applied']) ?>
+                            </strong>
+                        </div>
+
+                        <div>
+                            <span>Application Status</span>
+
+                            <strong class="dh-application-status">
+                                <?= escape(
+                                    ucwords(
+                                        str_replace(
+                                            '_',
+                                            ' ',
+                                            $application['application_status']
+                                        )
                                     )
-                                )
-                            ) ?>
-                        </span>
-                    </p>
+                                ) ?>
+                            </strong>
+                        </div>
 
-                    <p>
-                        <strong>Applied On:</strong>
-                        <?= escape(
-                            $application['applied_at']
-                        ) ?>
-                    </p>
+                        <div>
+                            <span>Date Submitted</span>
+
+                            <strong>
+                                <?= escape($application['applied_at']) ?>
+                            </strong>
+                        </div>
+
+                    </div>
+
+                    <a class="dh-primary-link" href="pages/recruitment.php">
+                        View Recruitment ↗
+                    </a>
 
                 <?php else: ?>
 
                     <p class="dh-muted">
-                        No application found
-                        for your account.
+                        No application found for your account.
                     </p>
+
+                    <a class="dh-primary-link" href="pages/recruitment.php">
+                        Explore Job Openings ↗
+                    </a>
 
                 <?php endif; ?>
 
@@ -835,33 +798,51 @@ if (
 
         <?php endif; ?>
 
-        <?php foreach (
-            $modules[$role] as $group => $links
-        ): ?>
+        <!-- ROLE-BASED MODULES -->
 
-            <section class="dh-panel">
+        <?php foreach ($modules[$role] as $group => $links): ?>
 
-                <h2><?= escape($group) ?></h2>
+            <section class="dh-panel dh-module-section">
+
+                <div class="dh-section-heading">
+
+                    <div>
+                        <span class="dh-section-kicker">
+                            MANAGEMENT MODULES
+                        </span>
+
+                        <h2><?= escape($group) ?></h2>
+                    </div>
+
+                    <span class="dh-module-count">
+                        <?= count($links) ?> Modules
+                    </span>
+
+                </div>
 
                 <div class="dh-grid">
 
-                    <?php foreach ($links as $link): ?>
+                    <?php foreach ($links as $index => $link): ?>
 
-                        <a
-                            class="dh-link"
-                            href="<?= escape(
-                                '/mcdonalds_hr_payroll/' .
-                                $link[1]
-                            ) ?>"
-                        >
+                        <a class="dh-link" href="<?= escape($link[1]) ?>">
 
-                            <strong>
-                                <?= escape($link[0]) ?> ↗
-                            </strong>
+                            <div class="dh-link-icon">
+                                <?= escape($moduleIcons[$link[0]] ?? '●') ?>
+                            </div>
 
-                            <span>
-                                <?= escape($link[2]) ?>
-                            </span>
+                            <div class="dh-link-content">
+
+                                <strong>
+                                    <?= escape($link[0]) ?>
+                                </strong>
+
+                                <span>
+                                    <?= escape($link[2]) ?>
+                                </span>
+
+                            </div>
+
+                            <span class="dh-link-arrow">↗</span>
 
                         </a>
 
@@ -873,28 +854,32 @@ if (
 
         <?php endforeach; ?>
 
-        <p class="dh-muted">
-            Statistics reflect current database records.
-            A dash (—) means a query or table is unavailable,
-            not zero.
-        </p>
+        <!-- FOOTER -->
+
+        <footer class="dh-footer">
+
+            <strong>
+                McDonald's HR &amp; Payroll Management System
+            </strong>
+
+            <span>
+                Dashboard statistics reflect available database records.
+                A dash (—) indicates unavailable data.
+            </span>
+
+        </footer>
 
     </main>
 
 </div>
 
-<!-- LOGOUT MODAL -->
+<!-- LOGOUT DIALOG -->
 
-<dialog
-    id="logoutDialog"
-    class="dh-dlg"
->
+<dialog id="logoutDialog" class="dh-dlg">
 
     <h2>Confirm Logout</h2>
 
-    <p class="dh-muted">
-        Are you sure you want to log out?
-    </p>
+    <p>Are you sure you want to log out?</p>
 
     <div class="dh-actions">
 
@@ -906,10 +891,7 @@ if (
             Cancel
         </button>
 
-        <form
-            method="POST"
-            action="logout.php"
-        >
+        <form method="POST" action="logout.php">
 
             <input
                 type="hidden"
@@ -917,10 +899,7 @@ if (
                 value="<?= escape(csrf_token()) ?>"
             >
 
-            <button
-                class="dh-btn"
-                type="submit"
-            >
+            <button class="dh-btn" type="submit">
                 Log Out
             </button>
 
@@ -930,32 +909,50 @@ if (
 
 </dialog>
 
+<!-- JAVASCRIPT -->
+
 <script>
-document.getElementById(
-    'sidebarToggle'
-)?.addEventListener('click', () => {
+
+// SIDEBAR TOGGLE
+
+document.getElementById('sidebarToggle')?.addEventListener('click', function () {
     document.body.classList.toggle('collapsed');
 });
 
-document.getElementById(
-    'openLogout'
-)?.addEventListener('click', () => {
-    document.getElementById('logoutDialog').showModal();
+// OPEN LOGOUT DIALOG
+
+document.getElementById('openLogout')?.addEventListener('click', function () {
+    document.getElementById('logoutDialog')?.showModal();
 });
 
-document.getElementById(
-    'cancelLogout'
-)?.addEventListener('click', () => {
-    document.getElementById('logoutDialog').close();
+// CANCEL LOGOUT
+
+document.getElementById('cancelLogout')?.addEventListener('click', function () {
+    document.getElementById('logoutDialog')?.close();
 });
+
+// CLOSE DIALOG WHEN CLICKING OUTSIDE
+
+document.getElementById('logoutDialog')?.addEventListener('click', function (event) {
+
+    if (event.target === this) {
+        this.close();
+    }
+
+});
+
 </script>
 
 <?php
+
+// ACCOUNT WIDGET
+
 $widget = __DIR__ . '/includes/account_widget.php';
 
 if (is_file($widget)) {
     require $widget;
 }
+
 ?>
 
 </body>

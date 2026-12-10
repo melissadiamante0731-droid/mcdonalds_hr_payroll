@@ -63,6 +63,303 @@ function recAudit(
     ]);
 }
 
+// =====================================
+// AUTOMATIC APPLICANT TO EMPLOYEE
+// =====================================
+
+function recCreateEmployee(
+    PDO $pdo,
+    int $applicationId,
+    int $createdBy
+): string {
+
+    /*
+     * Get application, applicant account,
+     * job opening, position and department.
+     */
+
+    $stmt = $pdo->prepare(
+        'SELECT
+            a.id AS application_id,
+            a.user_id,
+            a.job_opening_id,
+            a.application_status,
+            a.deleted_at AS application_deleted_at,
+
+            u.full_name,
+            u.email,
+            u.role_id,
+            u.is_active,
+            u.deleted_at AS user_deleted_at,
+
+            jo.position_id,
+
+            p.position_name,
+            p.department_id
+
+         FROM job_applications a
+
+         INNER JOIN users u
+            ON u.id = a.user_id
+
+         INNER JOIN job_openings jo
+            ON jo.id = a.job_opening_id
+
+         INNER JOIN positions p
+            ON p.id = jo.position_id
+
+         WHERE a.id = ?
+
+         FOR UPDATE'
+    );
+
+    $stmt->execute([$applicationId]);
+
+    $record = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$record) {
+        throw new RuntimeException(
+            'Application or applicant information not found.'
+        );
+    }
+
+    if ($record['application_deleted_at'] !== null) {
+        throw new RuntimeException(
+            'Archived applications cannot be hired.'
+        );
+    }
+
+    if ($record['user_deleted_at'] !== null) {
+        throw new RuntimeException(
+            'This applicant account has been deleted.'
+        );
+    }
+
+    $userId = (int) $record['user_id'];
+    $positionId = (int) $record['position_id'];
+    $departmentId = (int) $record['department_id'];
+
+    $fullName = trim((string) $record['full_name']);
+    $email = trim((string) $record['email']);
+
+    if ($fullName === '' || $email === '') {
+        throw new RuntimeException(
+            'Applicant name and email are required.'
+        );
+    }
+
+    if (
+        !filter_var($email, FILTER_VALIDATE_EMAIL)
+    ) {
+        throw new RuntimeException(
+            'Applicant email address is invalid.'
+        );
+    }
+
+    if ($departmentId <= 0 || $positionId <= 0) {
+        throw new RuntimeException(
+            'The selected position must have a valid department.'
+        );
+    }
+
+    /*
+     * Role IDs:
+     * 6 = Employee
+     * 7 = Applicant
+     */
+
+    $currentRole = (int) $record['role_id'];
+
+    if (!in_array($currentRole, [6, 7], true)) {
+        throw new RuntimeException(
+            'This account is not an eligible applicant account.'
+        );
+    }
+
+    // =====================================
+    // CHECK EXISTING EMPLOYEE RECORD
+    // =====================================
+
+    $stmt = $pdo->prepare(
+        'SELECT
+            id,
+            user_id,
+            employee_code
+         FROM employees
+         WHERE user_id = ?
+            OR email = ?
+         FOR UPDATE'
+    );
+
+    $stmt->execute([
+        $userId,
+        $email
+    ]);
+
+    $existingEmployees = $stmt->fetchAll(
+        PDO::FETCH_ASSOC
+    );
+
+    if (count($existingEmployees) > 1) {
+        throw new RuntimeException(
+            'Multiple employee records match this applicant. Please check the Employees table.'
+        );
+    }
+
+    $employeeCode = '';
+
+    if (!empty($existingEmployees)) {
+
+        $existing = $existingEmployees[0];
+
+        if (
+            $existing['user_id'] !== null &&
+            (int) $existing['user_id'] !== $userId
+        ) {
+            throw new RuntimeException(
+                'This email is already assigned to another employee account.'
+            );
+        }
+
+        // Link an existing employee record if user_id is NULL.
+        if ($existing['user_id'] === null) {
+
+            $stmt = $pdo->prepare(
+                'UPDATE employees
+                 SET user_id = ?
+                 WHERE id = ?
+                   AND user_id IS NULL'
+            );
+
+            $stmt->execute([
+                $userId,
+                (int) $existing['id']
+            ]);
+        }
+
+        $employeeCode = (string) $existing['employee_code'];
+
+    } else {
+
+        // =====================================
+        // GENERATE UNIQUE EMPLOYEE CODE
+        // =====================================
+
+        $lockName = 'mcdonalds_hr_employee_code';
+
+        $lockStmt = $pdo->prepare(
+            'SELECT GET_LOCK(?, 10)'
+        );
+
+        $lockStmt->execute([$lockName]);
+
+        $lockAcquired = (int) $lockStmt->fetchColumn() === 1;
+
+        if (!$lockAcquired) {
+            throw new RuntimeException(
+                'Unable to generate employee code. Please try again.'
+            );
+        }
+
+        try {
+
+            $stmt = $pdo->query(
+                "SELECT employee_code
+                 FROM employees
+                 WHERE employee_code REGEXP '^SPB-[0-9]+$'
+                 ORDER BY CAST(
+                    SUBSTRING(employee_code, 5)
+                    AS UNSIGNED
+                 ) DESC
+                 LIMIT 1"
+            );
+
+            $lastCode = $stmt->fetchColumn();
+
+            $nextNumber = 1;
+
+            if ($lastCode) {
+
+                $lastNumber = (int) substr(
+                    (string) $lastCode,
+                    4
+                );
+
+                $nextNumber = $lastNumber + 1;
+            }
+
+            $employeeCode = 'SPB-' .
+                str_pad(
+                    (string) $nextNumber,
+                    3,
+                    '0',
+                    STR_PAD_LEFT
+                );
+
+            // =====================================
+            // CREATE EMPLOYEE RECORD
+            // =====================================
+
+            $stmt = $pdo->prepare(
+                'INSERT INTO employees
+                (
+                    employee_code,
+                    user_id,
+                    full_name,
+                    email,
+                    phone,
+                    department_id,
+                    position_id,
+                    hire_date,
+                    employment_type,
+                    employment_status,
+                    created_by
+                )
+                VALUES
+                (
+                    ?, ?, ?, ?, NULL, ?, ?,
+                    CURDATE(), ?, ?, ?
+                )'
+            );
+
+            $stmt->execute([
+                $employeeCode,
+                $userId,
+                $fullName,
+                $email,
+                $departmentId,
+                $positionId,
+                'Full-time',
+                'Active',
+                $createdBy
+            ]);
+
+        } finally {
+
+            $releaseStmt = $pdo->prepare(
+                'SELECT RELEASE_LOCK(?)'
+            );
+
+            $releaseStmt->execute([$lockName]);
+        }
+    }
+
+    // =====================================
+    // CONVERT APPLICANT ACCOUNT TO EMPLOYEE
+    // =====================================
+
+    $stmt = $pdo->prepare(
+        'UPDATE users
+         SET role_id = 6,
+             is_active = 1
+         WHERE id = ?'
+    );
+
+    $stmt->execute([$userId]);
+
+    return $employeeCode;
+}
+
 $statuses = [
     'submitted',
     'under_review',
@@ -94,7 +391,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $pdo->beginTransaction();
 
         // =====================================
-        // UPDATE APPLICATION STATUS
+        // UPDATE APPLICATION STATUS / HIRE
         // =====================================
 
         if ($action === 'update_status' && $isHR) {
@@ -142,43 +439,95 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
             }
 
-            // HIRED STATUS CANNOT BE CHANGED
             if (
                 strtolower(
                     (string) $app['application_status']
                 ) === 'hired'
             ) {
                 throw new RuntimeException(
-                    'Hired application status cannot be changed.'
+                    'This applicant has already been hired.'
                 );
             }
 
-            $stmt = $pdo->prepare(
-                "UPDATE job_applications
-                 SET application_status = ?
-                 WHERE id = ?
-                   AND application_status <> 'hired'
-                   AND deleted_at IS NULL"
-            );
+            // =====================================
+            // HIRE APPLICANT
+            // =====================================
 
-            $stmt->execute([
-                $next,
-                $id
-            ]);
+            if ($next === 'hired') {
 
-            recAudit(
-                $pdo,
-                $actor,
-                (int) $app['user_id'],
-                'RECRUITMENT_STATUS',
-                'Application #' . $id .
-                ': ' . $app['application_status'] .
-                ' to ' . $next
-            );
+                /*
+                 * Create employee record and convert
+                 * the applicant account in the same
+                 * database transaction.
+                 */
 
-            $flashMessage = $next === 'hired'
-                ? 'Applicant marked as Hired.'
-                : 'Application status updated.';
+                $employeeCode = recCreateEmployee(
+                    $pdo,
+                    $id,
+                    $actor
+                );
+
+                $stmt = $pdo->prepare(
+                    "UPDATE job_applications
+                     SET application_status = 'hired'
+                     WHERE id = ?
+                       AND application_status <> 'hired'
+                       AND deleted_at IS NULL"
+                );
+
+                $stmt->execute([$id]);
+
+                if ($stmt->rowCount() !== 1) {
+                    throw new RuntimeException(
+                        'Unable to update application status.'
+                    );
+                }
+
+                recAudit(
+                    $pdo,
+                    $actor,
+                    (int) $app['user_id'],
+                    'RECRUITMENT_HIRED',
+                    'Application #' . $id .
+                    ' hired. Employee Code: ' .
+                    $employeeCode
+                );
+
+                $flashMessage =
+                    'Applicant successfully hired! Employee record created. Employee Code: ' .
+                    $employeeCode;
+
+            } else {
+
+                // =====================================
+                // NORMAL STATUS UPDATE
+                // =====================================
+
+                $stmt = $pdo->prepare(
+                    "UPDATE job_applications
+                     SET application_status = ?
+                     WHERE id = ?
+                       AND application_status <> 'hired'
+                       AND deleted_at IS NULL"
+                );
+
+                $stmt->execute([
+                    $next,
+                    $id
+                ]);
+
+                recAudit(
+                    $pdo,
+                    $actor,
+                    (int) $app['user_id'],
+                    'RECRUITMENT_STATUS',
+                    'Application #' . $id .
+                    ': ' . $app['application_status'] .
+                    ' to ' . $next
+                );
+
+                $flashMessage = 'Application status updated.';
+            }
 
         // =====================================
         // ARCHIVE / RESTORE APPLICATION
@@ -947,6 +1296,8 @@ foreach ($applications as $app) {
     color: var(--re-red);
 }
 
+/* GENERAL ACTION DIALOG */
+
 .re-dialog {
     width: min(450px, 94vw);
     border: 1px solid var(--re-border);
@@ -971,6 +1322,63 @@ foreach ($applications as $app) {
     display: none;
 }
 
+/* HIRE CONFIRMATION MODAL */
+
+.re-hire-dialog {
+    width: min(440px, 92vw);
+    padding: 30px;
+    border: 1px solid var(--re-border);
+    border-radius: 18px;
+    text-align: center;
+    color: #26332a;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, .18);
+}
+
+.re-hire-dialog::backdrop {
+    background: rgba(20, 32, 24, .58);
+    backdrop-filter: blur(3px);
+}
+
+.hire-icon {
+    width: 65px;
+    height: 65px;
+    margin: 0 auto 18px;
+    border-radius: 50%;
+    background: #e5f1e6;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #39764a;
+    font-size: 32px;
+    font-weight: bold;
+}
+
+.re-hire-dialog h3 {
+    font-size: 23px;
+    margin: 0 0 12px;
+    color: #344b38;
+}
+
+.re-hire-dialog p {
+    color: #748075;
+    font-size: 14px;
+    line-height: 1.7;
+    margin-bottom: 22px;
+}
+
+.re-hire-dialog .re-dialog-actions {
+    justify-content: center;
+}
+
+.hire-confirm-btn {
+    background: #39764a;
+    min-width: 125px;
+}
+
+.hire-confirm-btn:hover {
+    background: #285c37;
+}
+
 @media (max-width: 700px) {
 
     .re-stats {
@@ -979,6 +1387,21 @@ foreach ($applications as $app) {
 
     .re-head h1 {
         font-size: 26px;
+    }
+}
+
+@media (max-width: 480px) {
+
+    .re-hire-dialog {
+        padding: 23px 18px;
+    }
+
+    .re-hire-dialog .re-dialog-actions {
+        flex-direction: column-reverse;
+    }
+
+    .re-hire-dialog .re-btn {
+        width: 100%;
     }
 }
 </style>
@@ -1028,9 +1451,7 @@ foreach ($applications as $app) {
 
         <?php if ($flash): ?>
 
-            <div
-                class="re-flash <?= escape($flash[0]) ?>"
-            >
+            <div class="re-flash <?= escape($flash[0]) ?>">
                 <?= escape($flash[1]) ?>
             </div>
 
@@ -1094,13 +1515,9 @@ foreach ($applications as $app) {
                                 Select position
                             </option>
 
-                            <?php foreach (
-                                $positions as $position
-                            ): ?>
+                            <?php foreach ($positions as $position): ?>
 
-                                <option
-                                    value="<?= (int) $position['id'] ?>"
-                                >
+                                <option value="<?= (int) $position['id'] ?>">
                                     <?= escape(
                                         (
                                             $position['department_name']
@@ -1115,10 +1532,7 @@ foreach ($applications as $app) {
                         </select>
                     </div>
 
-                    <button
-                        class="re-btn"
-                        type="submit"
-                    >
+                    <button class="re-btn" type="submit">
                         Add Opening
                     </button>
 
@@ -1152,9 +1566,7 @@ foreach ($applications as $app) {
 
                     <tbody>
 
-                        <?php foreach (
-                            $openings as $opening
-                        ): ?>
+                        <?php foreach ($openings as $opening): ?>
 
                             <?php
                             if (
@@ -1172,9 +1584,7 @@ foreach ($applications as $app) {
 
                                 <td>
                                     <strong>
-                                        <?= escape(
-                                            $opening['position_name']
-                                        ) ?>
+                                        <?= escape($opening['position_name']) ?>
                                     </strong>
                                 </td>
 
@@ -1338,9 +1748,7 @@ foreach ($applications as $app) {
 
                     <tbody>
 
-                        <?php foreach (
-                            $applications as $app
-                        ): ?>
+                        <?php foreach ($applications as $app): ?>
 
                             <?php
                             $hired = strtolower(
@@ -1357,33 +1765,25 @@ foreach ($applications as $app) {
 
                                     <td>
                                         <strong>
-                                            <?= escape(
-                                                $app['full_name']
-                                            ) ?>
+                                            <?= escape($app['full_name']) ?>
                                         </strong>
 
                                         <small>
-                                            <?= escape(
-                                                $app['email']
-                                            ) ?>
+                                            <?= escape($app['email']) ?>
                                         </small>
                                     </td>
 
                                 <?php endif; ?>
 
                                 <td>
-                                    <?= escape(
-                                        $app['position_applied']
-                                    ) ?>
+                                    <?= escape($app['position_applied']) ?>
                                 </td>
 
                                 <td>
                                     <?= escape(
                                         date(
                                             'M d, Y',
-                                            strtotime(
-                                                $app['applied_at']
-                                            )
+                                            strtotime($app['applied_at'])
                                         )
                                     ) ?>
                                 </td>
@@ -1391,11 +1791,9 @@ foreach ($applications as $app) {
                                 <!-- STATUS COLUMN -->
                                 <td class="re-status-cell">
 
-                                    <span
-                                        class="re-chip <?= escape(
-                                            $app['application_status']
-                                        ) ?>"
-                                    >
+                                    <span class="re-chip <?= escape(
+                                        $app['application_status']
+                                    ) ?>">
                                         <?= escape(
                                             recLabel(
                                                 $app['application_status']
@@ -1403,10 +1801,7 @@ foreach ($applications as $app) {
                                         ) ?>
                                     </span>
 
-                                    <?php if (
-                                        $archived &&
-                                        !$hired
-                                    ): ?>
+                                    <?php if ($archived && !$hired): ?>
 
                                         <small>Archived</small>
 
@@ -1424,10 +1819,7 @@ foreach ($applications as $app) {
 
                                         </div>
 
-                                    <?php elseif (
-                                        $isHR &&
-                                        !$hired
-                                    ): ?>
+                                    <?php elseif ($isHR && !$hired): ?>
 
                                         <!-- STATUS DROPDOWN AND SAVE -->
                                         <form
@@ -1461,9 +1853,7 @@ foreach ($applications as $app) {
                                                 required
                                             >
 
-                                                <?php foreach (
-                                                    $statuses as $status
-                                                ): ?>
+                                                <?php foreach ($statuses as $status): ?>
 
                                                     <option
                                                         value="<?= escape($status) ?>"
@@ -1471,9 +1861,7 @@ foreach ($applications as $app) {
                                                             ? 'selected'
                                                             : '' ?>
                                                     >
-                                                        <?= escape(
-                                                            recLabel($status)
-                                                        ) ?>
+                                                        <?= escape(recLabel($status)) ?>
                                                     </option>
 
                                                 <?php endforeach; ?>
@@ -1500,8 +1888,6 @@ foreach ($applications as $app) {
                                         </button>
 
                                     <?php endif; ?>
-
-                                    <!-- HIRED: BADGE ONLY -->
 
                                 </td>
 
@@ -1534,7 +1920,8 @@ foreach ($applications as $app) {
 
 </div>
 
-<!-- CONFIRMATION DIALOG -->
+<!-- GENERAL ACTION CONFIRMATION DIALOG -->
+
 <?php if ($isHR): ?>
 
 <dialog class="re-dialog" id="actionDialog">
@@ -1579,11 +1966,82 @@ foreach ($applications as $app) {
                 Cancel
             </button>
 
-            <button
-                class="re-btn"
-                type="submit"
-            >
+            <button class="re-btn" type="submit">
                 Confirm
+            </button>
+
+        </div>
+
+    </form>
+
+</dialog>
+
+<!-- HIRE CONFIRMATION MODAL -->
+
+<dialog
+    class="re-hire-dialog"
+    id="hireConfirmDialog"
+>
+
+    <div class="hire-icon">
+        ✓
+    </div>
+
+    <h3>Confirm Hiring</h3>
+
+    <p>
+        Are you sure you want to hire this applicant?
+        Once confirmed, the application will be marked
+        as Hired, the applicant account will become an
+        Employee account, and an employee record will
+        automatically be created.
+    </p>
+
+    <form
+        method="POST"
+        action="recruitment.php"
+        id="hireConfirmForm"
+    >
+
+        <input
+            type="hidden"
+            name="csrf_token"
+            id="hireConfirmCsrf"
+        >
+
+        <input
+            type="hidden"
+            name="action"
+            value="update_status"
+        >
+
+        <input
+            type="hidden"
+            name="application_id"
+            id="hireConfirmApplicationId"
+        >
+
+        <input
+            type="hidden"
+            name="application_status"
+            value="hired"
+        >
+
+        <div class="re-dialog-actions">
+
+            <button
+                type="button"
+                class="re-btn soft"
+                onclick="document.getElementById('hireConfirmDialog').close()"
+            >
+                Cancel
+            </button>
+
+            <button
+                type="submit"
+                class="re-btn hire-confirm-btn"
+            >
+                Confirm Hire
             </button>
 
         </div>
@@ -1595,6 +2053,7 @@ foreach ($applications as $app) {
 <?php endif; ?>
 
 <!-- LOGOUT DIALOG -->
+
 <dialog
     class="confirm-dialog"
     id="logoutDialog"
@@ -1729,7 +2188,7 @@ document.querySelectorAll(
 });
 
 // =====================================
-// CONFIRM HIRED STATUS
+// CONFIRM HIRED STATUS - CUSTOM MODAL
 // =====================================
 
 document.querySelectorAll(
@@ -1742,13 +2201,28 @@ document.querySelectorAll(
             'select[name="application_status"]'
         )?.value;
 
-        if (
-            status === 'hired' &&
-            !confirm(
-                'Save this applicant as Hired? The status cannot be changed afterward.'
-            )
-        ) {
+        if (status === 'hired') {
+
             e.preventDefault();
+
+            const dialog = document.getElementById(
+                'hireConfirmDialog'
+            );
+
+            document.getElementById(
+                'hireConfirmApplicationId'
+            ).value = form.querySelector(
+                'input[name="application_id"]'
+            ).value;
+
+            document.getElementById(
+                'hireConfirmCsrf'
+            ).value = form.querySelector(
+                'input[name="csrf_token"]'
+            ).value;
+
+            dialog.showModal();
+
         }
 
     });
@@ -1756,9 +2230,11 @@ document.querySelectorAll(
 });
 
 <?php endif; ?>
+
 </script>
 
 <!-- ACCOUNT INFO -->
+
 <?php
 $widgetPath =
     __DIR__ . '/../includes/account_widget.php';
