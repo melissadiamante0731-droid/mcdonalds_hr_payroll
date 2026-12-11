@@ -17,7 +17,6 @@ if ($role !== 'administrator') {
 function logDate(string $s): bool
 {
     $d = DateTimeImmutable::createFromFormat('!Y-m-d', $s);
-
     return $d !== false && $d->format('Y-m-d') === $s;
 }
 
@@ -39,14 +38,8 @@ $action = trim((string) ($_GET['action'] ?? ''));
 $from = trim((string) ($_GET['from'] ?? ''));
 $to = trim((string) ($_GET['to'] ?? ''));
 
-$page = filter_var(
-    $_GET['page'] ?? 1,
-    FILTER_VALIDATE_INT
-);
-
-$page = ($page === false || $page < 1)
-    ? 1
-    : min($page, 100000);
+$page = filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT);
+$page = ($page === false || $page < 1) ? 1 : min($page, 100000);
 
 $export = ($_GET['export'] ?? '') === 'csv';
 
@@ -69,9 +62,7 @@ $totalPages = 1;
 
 try {
     if (strlen($search) > 100 || strlen($action) > 100) {
-        throw new RuntimeException(
-            'Search and action filters are too long.'
-        );
+        throw new RuntimeException('Search and action filters are too long.');
     }
 
     if (
@@ -79,9 +70,7 @@ try {
         ($to !== '' && !logDate($to)) ||
         ($from !== '' && $to !== '' && $from > $to)
     ) {
-        throw new RuntimeException(
-            'Select a valid date range.'
-        );
+        throw new RuntimeException('Select a valid date range.');
     }
 
     $actions = $pdo->query(
@@ -122,9 +111,7 @@ try {
         }
     }
 
-    $condition = $where
-        ? ' WHERE ' . implode(' AND ', $where)
-        : '';
+    $condition = $where ? ' WHERE ' . implode(' AND ', $where) : '';
 
     $joined = '
         FROM audit_logs al
@@ -132,9 +119,7 @@ try {
             ON u.id = al.actor_user_id
     ';
 
-    // =================================
     // SUMMARY STATISTICS
-    // =================================
 
     $stmt = $pdo->prepare(
         'SELECT
@@ -154,19 +139,12 @@ try {
     );
 
     $stmt->execute($params);
-
     $stats = $stmt->fetch(PDO::FETCH_ASSOC);
 
-    $totalPages = max(
-        1,
-        (int) ceil((int) $stats['total'] / $perPage)
-    );
-
+    $totalPages = max(1, (int) ceil((int) $stats['total'] / $perPage));
     $page = min($page, $totalPages);
 
-    // =================================
     // ACTIVITY HISTORY
-    // =================================
 
     $sql = '
         SELECT
@@ -192,25 +170,13 @@ try {
         $stmt->bindValue($i++, $p, PDO::PARAM_STR);
     }
 
-    $stmt->bindValue(
-        $i++,
-        $export ? 5000 : $perPage,
-        PDO::PARAM_INT
-    );
-
-    $stmt->bindValue(
-        $i,
-        $export ? 0 : ($page - 1) * $perPage,
-        PDO::PARAM_INT
-    );
+    $stmt->bindValue($i++, $export ? 5000 : $perPage, PDO::PARAM_INT);
+    $stmt->bindValue($i, $export ? 0 : ($page - 1) * $perPage, PDO::PARAM_INT);
 
     $stmt->execute();
-
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-    // =================================
     // CSV EXPORT
-    // =================================
 
     if ($export) {
         header('Content-Type: text/csv; charset=UTF-8');
@@ -271,9 +237,6 @@ $query = http_build_query([
 ]);
 
 $roleLabel = 'Administrator';
-
-// Clean URL for Clear Filters.
-// Uses the current PHP filename without GET parameters.
 $clearUrl = basename($_SERVER['PHP_SELF']);
 ?>
 
@@ -282,9 +245,7 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
 
 <head>
 <meta charset="UTF-8">
-
 <meta name="viewport" content="width=device-width, initial-scale=1">
-
 <meta name="robots" content="noindex,nofollow">
 
 <title>Audit Logs | HR &amp; Payroll</title>
@@ -292,8 +253,13 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
 <link rel="stylesheet" href="../css/style.css">
 
 <style>
+/* =====================================
+   McDONALD'S AUDIT LOGS THEME
+   RED / YELLOW / CHARCOAL / WHITE
+===================================== */
+
 .log-page {
-    color: #28372c;
+    color: #252525;
 }
 
 .log-page * {
@@ -312,20 +278,24 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
 .log-title h1 {
     font-size: 28px;
     margin: 0 0 4px;
+    color: #252525;
+    font-weight: 800;
 }
 
 .log-muted {
-    color: #738176;
+    color: #777777;
     font-size: 13px;
     line-height: 1.5;
 }
 
 .log-card {
-    background: #fff;
-    border: 1px solid #e2eae3;
+    background: #ffffff;
+    border: 1px solid #e5e5e5;
+    border-top: 3px solid #FFC72C;
     border-radius: 13px;
     padding: 19px;
     margin-bottom: 16px;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, .035);
 }
 
 .log-stats {
@@ -337,8 +307,9 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
 .log-stat strong {
     display: block;
     font-size: 25px;
-    color: #52715a;
+    color: #DA291C;
     margin-top: 6px;
+    font-weight: 800;
 }
 
 .log-form {
@@ -351,8 +322,8 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
 .log-form label {
     display: block;
     font-size: 12px;
-    font-weight: 650;
-    color: #516b56;
+    font-weight: 700;
+    color: #333333;
     margin-bottom: 5px;
 }
 
@@ -360,12 +331,20 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
 .log-form select {
     width: 100%;
     min-height: 41px;
-    border: 1px solid #d9e4db;
+    border: 1px solid #dddddd;
     border-radius: 8px;
     padding: 9px;
-    background: #fff;
+    background: #ffffff;
+    color: #252525;
     font: inherit;
     font-size: 13px;
+}
+
+.log-form input:focus,
+.log-form select:focus {
+    outline: none;
+    border-color: #DA291C;
+    box-shadow: 0 0 0 3px rgba(218, 41, 28, .12);
 }
 
 .log-btn {
@@ -376,22 +355,29 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
     padding: 9px 14px;
     border: 0;
     border-radius: 8px;
-    background: #68876e;
-    color: white;
+    background: #DA291C !important;
+    color: #ffffff !important;
     font: inherit;
     font-size: 13px;
     font-weight: 700;
-    text-decoration: none;
+    text-decoration: none !important;
     cursor: pointer;
-}
-
-.log-btn.alt {
-    background: #ecf2ec;
-    color: #46684c;
+    transition: background .2s ease, transform .2s ease;
 }
 
 .log-btn:hover {
-    opacity: .88;
+    background: #B51F16 !important;
+    color: #ffffff !important;
+    transform: translateY(-1px);
+}
+
+.log-btn.alt {
+    background: #252525 !important;
+    color: #ffffff !important;
+}
+
+.log-btn.alt:hover {
+    background: #444444 !important;
 }
 
 .log-actions {
@@ -414,16 +400,22 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
 .log-table th,
 .log-table td {
     padding: 12px 10px;
-    border-bottom: 1px solid #edf1ed;
+    border-bottom: 1px solid #eeeeee;
     text-align: left;
     font-size: 12.5px;
     vertical-align: top;
+    color: #333333;
 }
 
 .log-table th {
-    background: #f7faf7;
-    color: #657769;
+    background: #252525;
+    color: #FFC72C;
     font-size: 12px;
+    font-weight: 700;
+}
+
+.log-table tbody tr:hover {
+    background: #fffaf0;
 }
 
 .log-table tr:last-child td {
@@ -438,20 +430,21 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
 
 .log-label {
     display: inline-block;
-    background: #eaf2eb;
-    color: #41694b;
+    background: #fff2cc;
+    color: #8a5100;
     padding: 5px 8px;
     border-radius: 7px;
     font-size: 11px;
-    font-weight: 700;
+    font-weight: 800;
 }
 
 .log-alert {
     padding: 12px 14px;
     margin: 0 0 14px;
     border-radius: 9px;
-    background: #fff1ed;
-    color: #914539;
+    background: #fff1ef;
+    border: 1px solid #f3c5bf;
+    color: #A51F15;
 }
 
 .log-pages {
@@ -466,12 +459,18 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
 .log-dialog {
     width: min(420px, 94vw);
     padding: 22px;
-    border: 1px solid #dfe9e0;
+    border: 1px solid #dddddd;
+    border-top: 5px solid #DA291C;
     border-radius: 14px;
+    color: #252525;
+}
+
+.log-dialog h3 {
+    margin-top: 0;
 }
 
 .log-dialog::backdrop {
-    background: rgba(18, 32, 20, .55);
+    background: rgba(18, 18, 18, .60);
 }
 
 @media (max-width: 1050px) {
@@ -511,9 +510,7 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
         <header class="topbar">
 
             <div>
-                <strong>
-                    McDonald's San Pedro Bayan
-                </strong>
+                <strong>McDonald's San Pedro Bayan</strong>
 
                 <div class="log-muted">
                     HR &amp; Payroll Management System
@@ -534,15 +531,11 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
                 <h1>Audit Logs &amp; Activity</h1>
 
                 <p class="log-muted">
-                    Administrator-only record of
-                    saved system events.
+                    Administrator-only record of saved system events.
                 </p>
             </div>
 
-            <a
-                class="log-btn alt"
-                href="reports.php"
-            >
+            <a class="log-btn alt" href="reports.php">
                 Payroll Reports
             </a>
 
@@ -555,11 +548,9 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
         </p>
 
         <?php if ($error): ?>
-
             <div class="log-alert">
                 <?= escape($error) ?>
             </div>
-
         <?php endif; ?>
 
         <!-- SUMMARY -->
@@ -567,33 +558,18 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
         <div class="log-stats">
 
             <div class="log-card log-stat">
-                <span class="log-muted">
-                    Matching Events
-                </span>
-
-                <strong>
-                    <?= (int) $stats['total'] ?>
-                </strong>
+                <span class="log-muted">Matching Events</span>
+                <strong><?= (int) $stats['total'] ?></strong>
             </div>
 
             <div class="log-card log-stat">
-                <span class="log-muted">
-                    Active Actors
-                </span>
-
-                <strong>
-                    <?= (int) $stats['actors'] ?>
-                </strong>
+                <span class="log-muted">Active Actors</span>
+                <strong><?= (int) $stats['actors'] ?></strong>
             </div>
 
             <div class="log-card log-stat">
-                <span class="log-muted">
-                    Matching Events Today
-                </span>
-
-                <strong>
-                    <?= (int) $stats['today_count'] ?>
-                </strong>
+                <span class="log-muted">Matching Events Today</span>
+                <strong><?= (int) $stats['today_count'] ?></strong>
             </div>
 
         </div>
@@ -625,19 +601,15 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
 
                     <select id="action" name="action">
 
-                        <option value="">
-                            All actions
-                        </option>
+                        <option value="">All actions</option>
 
                         <?php foreach ($actions as $a): ?>
-
                             <option
                                 value="<?= escape($a) ?>"
                                 <?= $action === $a ? 'selected' : '' ?>
                             >
                                 <?= escape($a) ?>
                             </option>
-
                         <?php endforeach; ?>
 
                     </select>
@@ -693,8 +665,6 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
 
                 <div class="log-actions">
 
-                    <!-- CLEAR FILTERS -->
-
                     <a
                         href="<?= escape($clearUrl) ?>"
                         class="log-btn alt"
@@ -702,8 +672,6 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
                     >
                         Clear Filters
                     </a>
-
-                    <!-- CSV EXPORT -->
 
                     <a
                         href="<?= escape($clearUrl) ?>?<?= escape($query) ?>&amp;export=csv"
@@ -732,17 +700,14 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
                     <tbody>
 
                     <?php if (!$rows): ?>
-
                         <tr>
                             <td colspan="4" class="log-muted">
                                 No activity found for these filters.
                             </td>
                         </tr>
-
                     <?php endif; ?>
 
                     <?php foreach ($rows as $row): ?>
-
                         <tr>
 
                             <td>
@@ -773,13 +738,10 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
                             </td>
 
                             <td>
-                                <?= nl2br(
-                                    escape($row['details'] ?? '')
-                                ) ?>
+                                <?= nl2br(escape($row['details'] ?? '')) ?>
                             </td>
 
                         </tr>
-
                     <?php endforeach; ?>
 
                     </tbody>
@@ -803,25 +765,21 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
                 <div class="log-actions">
 
                     <?php if ($page > 1): ?>
-
                         <a
                             class="log-btn alt"
                             href="<?= escape($clearUrl) ?>?<?= escape($query) ?>&amp;page=<?= $page - 1 ?>"
                         >
                             Previous
                         </a>
-
                     <?php endif; ?>
 
                     <?php if ($page < $totalPages): ?>
-
                         <a
                             class="log-btn alt"
                             href="<?= escape($clearUrl) ?>?<?= escape($query) ?>&amp;page=<?= $page + 1 ?>"
                         >
                             Next
                         </a>
-
                     <?php endif; ?>
 
                 </div>
@@ -872,18 +830,14 @@ $clearUrl = basename($_SERVER['PHP_SELF']);
 
 <script>
 
-// =====================================
 // SIDEBAR TOGGLE
-// =====================================
 
 document.getElementById('sidebarToggle')
 ?.addEventListener('click', () => {
     document.body.classList.toggle('collapsed');
 });
 
-// =====================================
 // LOGOUT DIALOG
-// =====================================
 
 document.getElementById('openLogout')
 ?.addEventListener('click', () => {
@@ -895,17 +849,13 @@ document.getElementById('cancelLogout')
     document.getElementById('logoutDialog')?.close();
 });
 
-// =====================================
 // CLEAR AUDIT LOG FILTERS
-// =====================================
 
 document.getElementById('clearFilters')
 ?.addEventListener('click', function(event) {
 
     event.preventDefault();
 
-    // Remove all GET parameters and return
-    // to the clean Audit Logs page.
     window.location.replace(window.location.pathname);
 
 });

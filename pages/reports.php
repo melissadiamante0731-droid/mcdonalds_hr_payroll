@@ -1,4 +1,3 @@
-
 <?php
 require_once __DIR__ . '/../includes/auth.php';
 
@@ -20,10 +19,7 @@ if (!in_array($role, [
 
 function reportDate(string $value): bool
 {
-    $date = DateTimeImmutable::createFromFormat(
-        '!Y-m-d',
-        $value
-    );
+    $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
 
     return $date !== false &&
         $date->format('Y-m-d') === $value;
@@ -38,11 +34,7 @@ function reportCsvText($value): string
 {
     $text = (string)($value ?? '');
 
-    // Prevent spreadsheet formula injection.
-    if (preg_match(
-        '/^[\s\x00-\x1f]*[=+\-@]/u',
-        $text
-    )) {
+    if (preg_match('/^[\s\x00-\x1f]*[=+\-@]/u', $text)) {
         return "'" . $text;
     }
 
@@ -51,23 +43,13 @@ function reportCsvText($value): string
 
 function reportCsvNumber($value): string
 {
-    return number_format(
-        (float)$value,
-        2,
-        '.',
-        ''
-    );
+    return number_format((float)$value, 2, '.', '');
 }
 
 function reportCsvStart(string $name): void
 {
     header('Content-Type: text/csv; charset=UTF-8');
-
-    header(
-        'Content-Disposition: attachment; filename="' .
-        $name . '"'
-    );
-
+    header('Content-Disposition: attachment; filename="' . $name . '"');
     header('Cache-Control: private, no-store, max-age=0');
     header('X-Content-Type-Options: nosniff');
 
@@ -78,12 +60,7 @@ function reportCsvStart(string $name): void
 // GET FILTERS
 // ==========================================
 
-$statuses = [
-    'All',
-    'Draft',
-    'Finalized',
-    'Paid'
-];
+$statuses = ['All', 'Draft', 'Finalized', 'Paid'];
 
 $status = (string)($_GET['status'] ?? 'All');
 
@@ -134,22 +111,16 @@ $thirteenthAvailable = false;
 
 try {
     if ($invalid) {
-        throw new RuntimeException(
-            'Choose a valid From and To date.'
-        );
+        throw new RuntimeException('Choose a valid From and To date.');
     }
 
     $where = [];
     $params = [];
 
-    // Status filter.
-
     if ($status !== 'All') {
         $where[] = 'pp.status = ?';
         $params[] = $status;
     }
-
-    // Periods overlapping selected date range.
 
     if ($from !== '') {
         $where[] = 'pp.end_date >= ?';
@@ -161,9 +132,7 @@ try {
         $params[] = $to;
     }
 
-    // ======================================
     // PAYROLL PERIOD SUMMARY
-    // ======================================
 
     $sql = '
         SELECT
@@ -172,43 +141,14 @@ try {
             pp.start_date,
             pp.end_date,
             pp.status,
-
             COUNT(pr.id) AS employee_count,
-
-            COALESCE(
-                SUM(pr.basic_pay),
-                0
-            ) AS basic_total,
-
-            COALESCE(
-                SUM(pr.paid_leave_pay),
-                0
-            ) AS leave_total,
-
-            COALESCE(
-                SUM(pr.overtime_pay),
-                0
-            ) AS ot_total,
-
-            COALESCE(
-                SUM(pr.total_allowances),
-                0
-            ) AS allowance_total,
-
-            COALESCE(
-                SUM(pr.total_deductions),
-                0
-            ) AS deduction_total,
-
-            COALESCE(
-                SUM(pr.gross_pay),
-                0
-            ) AS gross_total,
-
-            COALESCE(
-                SUM(pr.net_pay),
-                0
-            ) AS net_total
+            COALESCE(SUM(pr.basic_pay), 0) AS basic_total,
+            COALESCE(SUM(pr.paid_leave_pay), 0) AS leave_total,
+            COALESCE(SUM(pr.overtime_pay), 0) AS ot_total,
+            COALESCE(SUM(pr.total_allowances), 0) AS allowance_total,
+            COALESCE(SUM(pr.total_deductions), 0) AS deduction_total,
+            COALESCE(SUM(pr.gross_pay), 0) AS gross_total,
+            COALESCE(SUM(pr.net_pay), 0) AS net_total
 
         FROM payroll_periods pp
 
@@ -217,10 +157,7 @@ try {
     ';
 
     if ($where) {
-        $sql .= ' WHERE ' . implode(
-            ' AND ',
-            $where
-        );
+        $sql .= ' WHERE ' . implode(' AND ', $where);
     }
 
     $sql .= '
@@ -239,13 +176,9 @@ try {
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
 
-    $periods = $stmt->fetchAll(
-        PDO::FETCH_ASSOC
-    );
+    $periods = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-    // ======================================
     // FIND SELECTED PERIOD
-    // ======================================
 
     if ($periodId > 0) {
         foreach ($periods as $period) {
@@ -256,9 +189,7 @@ try {
         }
     }
 
-    // ======================================
     // EMPLOYEE BREAKDOWN
-    // ======================================
 
     if ($selected) {
         $stmt = $pdo->prepare(
@@ -266,20 +197,16 @@ try {
                 e.employee_code,
                 e.full_name,
                 d.department_name,
-
                 pr.regular_minutes,
                 pr.paid_leave_minutes,
                 pr.unpaid_leave_minutes,
                 pr.absent_minutes,
                 pr.overtime_minutes,
-
                 pr.basic_pay,
                 pr.paid_leave_pay,
                 pr.overtime_pay,
-
                 pr.total_allowances,
                 pr.total_deductions,
-
                 pr.gross_pay,
                 pr.net_pay
 
@@ -297,15 +224,10 @@ try {
         );
 
         $stmt->execute([$periodId]);
-
-        $detail = $stmt->fetchAll(
-            PDO::FETCH_ASSOC
-        );
+        $detail = $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
-    // ======================================
     // CHECK 13TH MONTH MODULE
-    // ======================================
 
     $check = $pdo->query(
         "SHOW TABLES LIKE 'thirteenth_month_drafts'"
@@ -318,7 +240,6 @@ try {
             'SELECT
                 e.employee_code,
                 e.full_name,
-
                 tm.confirmed_basic,
                 tm.pending_basic,
                 tm.estimated_pay,
@@ -336,34 +257,20 @@ try {
         );
 
         $stmt->execute([$year]);
-
-        $thirteenth = $stmt->fetchAll(
-            PDO::FETCH_ASSOC
-        );
+        $thirteenth = $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
-    // ======================================
     // CSV EXPORT
-    // ======================================
 
-    if (in_array(
-        $export,
-        ['summary', 'employees', 'thirteenth'],
-        true
-    )) {
-        if (
-            $export === 'employees' &&
-            !$selected
-        ) {
+    if (in_array($export, ['summary', 'employees', 'thirteenth'], true)) {
+
+        if ($export === 'employees' && !$selected) {
             throw new RuntimeException(
                 'Select a payroll period before exporting employee details.'
             );
         }
 
-        if (
-            $export === 'thirteenth' &&
-            !$thirteenthAvailable
-        ) {
+        if ($export === 'thirteenth' && !$thirteenthAvailable) {
             throw new RuntimeException(
                 '13th Month Pay module is not installed.'
             );
@@ -374,30 +281,18 @@ try {
         }
 
         if ($export === 'employees') {
-            reportCsvStart(
-                'payroll_employees_period_' .
-                $periodId .
-                '.csv'
-            );
+            reportCsvStart('payroll_employees_period_' . $periodId . '.csv');
         }
 
         if ($export === 'thirteenth') {
-            reportCsvStart(
-                '13th_month_draft_' .
-                $year .
-                '.csv'
-            );
+            reportCsvStart('13th_month_draft_' . $year . '.csv');
         }
 
         $out = fopen('php://output', 'w');
 
         if ($out === false) {
-            throw new RuntimeException(
-                'Unable to create CSV output.'
-            );
+            throw new RuntimeException('Unable to create CSV output.');
         }
-
-        // PAYROLL SUMMARY EXPORT
 
         if ($export === 'summary') {
             fputcsv($out, [
@@ -431,11 +326,7 @@ try {
                     reportCsvNumber($p['net_total'])
                 ]);
             }
-        }
-
-        // EMPLOYEE PAYROLL EXPORT
-
-        elseif ($export === 'employees') {
+        } elseif ($export === 'employees') {
             fputcsv($out, [
                 'Employee Code',
                 'Employee',
@@ -473,11 +364,7 @@ try {
                     reportCsvNumber($r['net_pay'])
                 ]);
             }
-        }
-
-        // 13TH MONTH DRAFT EXPORT
-
-        else {
+        } else {
             fputcsv($out, [
                 'Year',
                 'Employee Code',
@@ -510,9 +397,7 @@ try {
     }
 
 } catch (Throwable $e) {
-    error_log(
-        'Payroll reports: ' . $e->getMessage()
-    );
+    error_log('Payroll reports: ' . $e->getMessage());
 
     $error = $e instanceof RuntimeException
         ? $e->getMessage()
@@ -531,17 +416,10 @@ $totals = [
 ];
 
 foreach ($periods as $p) {
-    $totals['employees'] +=
-        (int)$p['employee_count'];
-
-    $totals['gross'] +=
-        (float)$p['gross_total'];
-
-    $totals['net'] +=
-        (float)$p['net_total'];
-
-    $totals['deductions'] +=
-        (float)$p['deduction_total'];
+    $totals['employees'] += (int)$p['employee_count'];
+    $totals['gross'] += (float)$p['gross_total'];
+    $totals['net'] += (float)$p['net_total'];
+    $totals['deductions'] += (float)$p['deduction_total'];
 }
 
 $tmTotal = array_sum(
@@ -551,9 +429,7 @@ $tmTotal = array_sum(
     )
 );
 
-$roleLabel = ucwords(
-    str_replace('_', ' ', $role)
-);
+$roleLabel = ucwords(str_replace('_', ' ', $role));
 
 $params = [
     'status' => $status,
@@ -570,26 +446,21 @@ $baseQuery = http_build_query($params);
 
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
 
-<meta
-    name="viewport"
-    content="width=device-width, initial-scale=1"
->
-
-<meta
-    name="robots"
-    content="noindex,nofollow"
->
-
-<title>
-    Payroll Reports | McDonald's San Pedro Bayan
-</title>
+<title>Payroll Reports | McDonald's San Pedro Bayan</title>
 
 <link rel="stylesheet" href="../css/style.css">
 
 <style>
+/* ==========================================
+   McDONALD'S REPORTS DESIGN
+   RED / YELLOW / CHARCOAL / WHITE
+========================================== */
+
 .rp {
-    color: #27372c;
+    color: #252525;
 }
 
 .rp * {
@@ -608,26 +479,32 @@ $baseQuery = http_build_query($params);
 .rp h1 {
     margin: 0 0 6px;
     font-size: 28px;
+    color: #252525;
+    font-weight: 800;
 }
 
 .rp h2 {
     margin: 0 0 13px;
     font-size: 17px;
+    color: #252525;
+    font-weight: 750;
 }
 
 .rp-muted {
-    color: #708074;
+    color: #777;
     font-size: 13px;
     line-height: 1.55;
     margin: 3px 0;
 }
 
 .rp-panel {
-    border: 1px solid #e1e9e2;
-    border-radius: 13px;
+    border: 1px solid #e5e5e5;
+    border-top: 3px solid #FFC72C;
+    border-radius: 12px;
     background: #fff;
     padding: 19px;
     margin-bottom: 16px;
+    box-shadow: 0 3px 12px rgba(0,0,0,.035);
 }
 
 .rp-filters {
@@ -639,8 +516,8 @@ $baseQuery = http_build_query($params);
 
 .rp label {
     font-size: 12px;
-    font-weight: 650;
-    color: #48604e;
+    font-weight: 700;
+    color: #444;
     display: block;
     margin-bottom: 5px;
 }
@@ -649,12 +526,20 @@ $baseQuery = http_build_query($params);
 .rp input[type="date"] {
     width: 100%;
     min-height: 42px;
-    border: 1px solid #d8e3da;
-    border-radius: 8px;
+    border: 1px solid #ddd;
+    border-radius: 7px;
     background: #fff;
     padding: 9px 10px;
     font: inherit;
     font-size: 13px;
+    color: #252525;
+    outline: none;
+}
+
+.rp select:focus,
+.rp input[type="date"]:focus {
+    border-color: #DA291C;
+    box-shadow: 0 0 0 3px rgba(218,41,28,.10);
 }
 
 .rp-btn {
@@ -662,26 +547,36 @@ $baseQuery = http_build_query($params);
     align-items: center;
     justify-content: center;
     min-height: 41px;
-    background: #64846a;
+    background: #DA291C;
     color: #fff;
-    border: 0;
-    border-radius: 8px;
+    border: 1px solid #DA291C;
+    border-radius: 7px;
     font: inherit;
     font-size: 13px;
-    font-weight: 650;
+    font-weight: 700;
     padding: 10px 14px;
     cursor: pointer;
     text-decoration: none;
     white-space: nowrap;
+    transition: background .18s ease, border-color .18s ease;
 }
 
 .rp-btn:hover {
-    background: #4f6d56;
+    background: #B51F16;
+    border-color: #B51F16;
+    color: #fff;
 }
 
 .rp-btn.secondary {
-    background: #e9f0ea;
-    color: #426348;
+    background: #252525;
+    border-color: #252525;
+    color: #fff;
+}
+
+.rp-btn.secondary:hover {
+    background: #444;
+    border-color: #444;
+    color: #fff;
 }
 
 .rp-actions {
@@ -699,16 +594,22 @@ $baseQuery = http_build_query($params);
 }
 
 .rp-stat {
-    border: 1px solid #e1e9e2;
+    border: 1px solid #e7e7e7;
+    border-top: 4px solid #FFC72C;
     background: #fff;
     padding: 17px;
-    border-radius: 12px;
+    border-radius: 10px;
+    box-shadow: 0 3px 10px rgba(0,0,0,.035);
+}
+
+.rp-stat:first-child {
+    border-top-color: #DA291C;
 }
 
 .rp-stat strong {
     display: block;
     font-size: 23px;
-    color: #44684d;
+    color: #252525;
     margin-top: 5px;
     overflow-wrap: anywhere;
 }
@@ -727,14 +628,16 @@ $baseQuery = http_build_query($params);
 .rp-table td {
     padding: 11px 9px;
     text-align: left;
-    border-bottom: 1px solid #ebf0eb;
+    border-bottom: 1px solid #ededed;
     font-size: 12px;
+    color: #333;
 }
 
 .rp-table th {
-    background: #f7faf7;
-    color: #657869;
-    font-weight: 750;
+    background: #FFF4CC;
+    color: #3b3020;
+    font-weight: 800;
+    border-bottom: 2px solid #FFC72C;
 }
 
 .rp-table td:last-child,
@@ -742,17 +645,22 @@ $baseQuery = http_build_query($params);
     text-align: right;
 }
 
+.rp-table tr:hover td {
+    background: #fffdf5;
+}
+
 .rp-table tr:last-child td {
     border: 0;
 }
 
 .rp-link {
-    color: #426f4d;
-    font-weight: 700;
+    color: #DA291C;
+    font-weight: 800;
     text-decoration: none;
 }
 
 .rp-link:hover {
+    color: #B51F16;
     text-decoration: underline;
 }
 
@@ -760,32 +668,34 @@ $baseQuery = http_build_query($params);
     display: inline-block;
     border-radius: 30px;
     padding: 4px 9px;
-    background: #edf3ee;
-    color: #486c50;
+    background: #FFF1B8;
+    color: #665018;
     font-size: 11px;
-    font-weight: 700;
+    font-weight: 800;
 }
 
 .rp-pill.draft {
-    background: #fff2df;
-    color: #84643b;
+    background: #ededed;
+    color: #555;
 }
 
 .rp-alert {
-    background: #fff5e6;
-    border: 1px solid #eee2cd;
-    color: #795d35;
+    background: #FFF5D6;
+    border: 1px solid #F1D989;
+    border-left: 4px solid #FFC72C;
+    color: #5d4b20;
     padding: 11px 13px;
-    border-radius: 9px;
+    border-radius: 8px;
     font-size: 13px;
     line-height: 1.6;
     margin-bottom: 15px;
 }
 
 .rp-alert.error {
-    background: #fbe9e9;
-    border-color: #f3d7d7;
-    color: #923b3b;
+    background: #FCEAE8;
+    border-color: #E8B7B2;
+    border-left-color: #DA291C;
+    color: #92261e;
 }
 
 .rp-line {
@@ -798,16 +708,21 @@ $baseQuery = http_build_query($params);
 }
 
 .rp-dialog {
-    border: 1px solid #e2e9e3;
-    border-radius: 15px;
+    border: 1px solid #e2e2e2;
+    border-top: 5px solid #DA291C;
+    border-radius: 13px;
     padding: 23px;
     width: min(420px, 94vw);
     background: white;
-    color: #27372c;
+    color: #252525;
+}
+
+.rp-dialog h2 {
+    color: #252525;
 }
 
 .rp-dialog::backdrop {
-    background: rgba(18, 30, 21, .6);
+    background: rgba(0,0,0,.6);
 }
 
 @media (max-width: 900px) {
@@ -865,13 +780,10 @@ $baseQuery = http_build_query($params);
 
     <main class="dashboard-main rp">
 
-        <!-- TOP BAR -->
         <header class="topbar">
 
             <div>
-                <strong>
-                    McDonald's San Pedro Bayan
-                </strong>
+                <strong>McDonald's San Pedro Bayan</strong>
 
                 <div class="rp-muted">
                     HR &amp; Payroll Management System
@@ -884,24 +796,19 @@ $baseQuery = http_build_query($params);
 
         </header>
 
-        <!-- PAGE HEADER -->
         <div class="rp-head">
 
             <div>
                 <h1>Payroll Reports &amp; History</h1>
 
                 <p class="rp-muted">
-                    View payroll periods and export
-                    authorized reports.
+                    View payroll periods and export authorized reports.
                 </p>
             </div>
 
             <div class="rp-actions rp-noprint">
 
-                <a
-                    href="payroll.php"
-                    class="rp-btn secondary"
-                >
+                <a href="payroll.php" class="rp-btn secondary">
                     Payroll
                 </a>
 
@@ -922,12 +829,10 @@ $baseQuery = http_build_query($params);
 
             <strong>Draft</strong> amounts are provisional.
 
-            13th month figures below are separate
-            estimates and are not included in regular
-            payroll totals.
+            13th month figures below are separate estimates
+            and are not included in regular payroll totals.
 
-            Downloaded reports contain confidential
-            employee salary information.
+            Downloaded reports contain confidential employee salary information.
         </div>
 
         <?php if ($error): ?>
@@ -939,33 +844,23 @@ $baseQuery = http_build_query($params);
         <?php endif; ?>
 
         <!-- REPORT FILTERS -->
+
         <section class="rp-panel rp-noprint">
 
             <h2>Report Filters</h2>
 
-            <form
-                method="GET"
-                action="reports.php"
-                class="rp-filters"
-            >
+            <form method="GET" action="reports.php" class="rp-filters">
 
                 <div>
-                    <label for="status">
-                        Payroll Status
-                    </label>
+                    <label for="status">Payroll Status</label>
 
-                    <select
-                        name="status"
-                        id="status"
-                    >
+                    <select name="status" id="status">
 
                         <?php foreach ($statuses as $s): ?>
 
                             <option
                                 value="<?= escape($s) ?>"
-                                <?= $status === $s
-                                    ? 'selected'
-                                    : '' ?>
+                                <?= $status === $s ? 'selected' : '' ?>
                             >
                                 <?= escape($s) ?>
                             </option>
@@ -976,9 +871,7 @@ $baseQuery = http_build_query($params);
                 </div>
 
                 <div>
-                    <label for="from">
-                        From Date
-                    </label>
+                    <label for="from">From Date</label>
 
                     <input
                         type="date"
@@ -989,9 +882,7 @@ $baseQuery = http_build_query($params);
                 </div>
 
                 <div>
-                    <label for="to">
-                        To Date
-                    </label>
+                    <label for="to">To Date</label>
 
                     <input
                         type="date"
@@ -1001,73 +892,55 @@ $baseQuery = http_build_query($params);
                     >
                 </div>
 
-                <button
-                    class="rp-btn"
-                    type="submit"
-                >
+                <button class="rp-btn" type="submit">
                     Apply Filters
                 </button>
 
             </form>
+
         </section>
 
         <!-- SUMMARY CARDS -->
+
         <div class="rp-stats">
 
             <div class="rp-stat">
-                <span class="rp-muted">
-                    Payroll Periods
-                </span>
-
-                <strong>
-                    <?= count($periods) ?>
-                </strong>
+                <span class="rp-muted">Payroll Periods</span>
+                <strong><?= count($periods) ?></strong>
             </div>
 
             <div class="rp-stat">
-                <span class="rp-muted">
-                    Total Gross Pay
-                </span>
-
-                <strong>
-                    <?= reportPeso($totals['gross']) ?>
-                </strong>
+                <span class="rp-muted">Total Gross Pay</span>
+                <strong><?= reportPeso($totals['gross']) ?></strong>
             </div>
 
             <div class="rp-stat">
-                <span class="rp-muted">
-                    Total Net Pay
-                </span>
-
-                <strong>
-                    <?= reportPeso($totals['net']) ?>
-                </strong>
+                <span class="rp-muted">Total Net Pay</span>
+                <strong><?= reportPeso($totals['net']) ?></strong>
             </div>
 
         </div>
 
         <!-- PAYROLL PERIOD REPORT -->
+
         <section class="rp-panel">
 
             <div class="rp-line">
 
                 <div>
-                    <h2 style="margin:0">
-                        Payroll Period Summary
-                    </h2>
+                    <h2 style="margin:0">Payroll Period Summary</h2>
 
                     <p class="rp-muted">
                         Includes
                         <?= (int)$totals['employees'] ?>
-                        employee-payroll entries across
-                        the selected periods.
+                        employee-payroll entries across the selected periods.
                     </p>
                 </div>
 
                 <div class="rp-actions rp-noprint">
 
                     <a
-                        class="rp-btn secondary"
+                        class="rp-btn"
                         href="reports.php?<?= escape($baseQuery) ?>&amp;export=summary"
                     >
                         Export Summary CSV
@@ -1100,9 +973,7 @@ $baseQuery = http_build_query($params);
 
                         <tr>
                             <td>
-                                <strong>
-                                    <?= escape($p['period_name']) ?>
-                                </strong>
+                                <strong><?= escape($p['period_name']) ?></strong>
                             </td>
 
                             <td>
@@ -1112,29 +983,19 @@ $baseQuery = http_build_query($params);
                             </td>
 
                             <td>
-                                <span class="rp-pill <?= $p['status'] === 'Draft'
-                                    ? 'draft'
-                                    : '' ?>">
+                                <span class="rp-pill <?= $p['status'] === 'Draft' ? 'draft' : '' ?>">
                                     <?= escape($p['status']) ?>
                                 </span>
                             </td>
 
-                            <td>
-                                <?= (int)$p['employee_count'] ?>
-                            </td>
+                            <td><?= (int)$p['employee_count'] ?></td>
+
+                            <td><?= reportPeso($p['gross_total']) ?></td>
+
+                            <td><?= reportPeso($p['deduction_total']) ?></td>
 
                             <td>
-                                <?= reportPeso($p['gross_total']) ?>
-                            </td>
-
-                            <td>
-                                <?= reportPeso($p['deduction_total']) ?>
-                            </td>
-
-                            <td>
-                                <strong>
-                                    <?= reportPeso($p['net_total']) ?>
-                                </strong>
+                                <strong><?= reportPeso($p['net_total']) ?></strong>
                             </td>
 
                             <td>
@@ -1153,8 +1014,7 @@ $baseQuery = http_build_query($params);
 
                         <tr>
                             <td colspan="8">
-                                No payroll periods match
-                                these filters.
+                                No payroll periods match these filters.
                             </td>
                         </tr>
 
@@ -1169,6 +1029,7 @@ $baseQuery = http_build_query($params);
         </section>
 
         <!-- EMPLOYEE DETAILS -->
+
         <?php if ($selected): ?>
 
             <section class="rp-panel">
@@ -1178,9 +1039,7 @@ $baseQuery = http_build_query($params);
                     <div>
                         <h2 style="margin:0">
                             Employee Breakdown —
-                            <?= escape(
-                                $selected['period_name']
-                            ) ?>
+                            <?= escape($selected['period_name']) ?>
                         </h2>
 
                         <p class="rp-muted">
@@ -1196,7 +1055,7 @@ $baseQuery = http_build_query($params);
 
                         <a
                             href="reports.php?<?= escape($baseQuery) ?>&amp;period_id=<?= $periodId ?>&amp;export=employees"
-                            class="rp-btn secondary"
+                            class="rp-btn"
                         >
                             Export Employee CSV
                         </a>
@@ -1228,9 +1087,7 @@ $baseQuery = http_build_query($params);
 
                             <tr>
                                 <td>
-                                    <strong>
-                                        <?= escape($r['full_name']) ?>
-                                    </strong>
+                                    <strong><?= escape($r['full_name']) ?></strong>
 
                                     <div class="rp-muted">
                                         <?= escape($r['employee_code']) ?>
@@ -1238,35 +1095,17 @@ $baseQuery = http_build_query($params);
                                 </td>
 
                                 <td>
-                                    <?= escape(
-                                        $r['department_name'] ?? '—'
-                                    ) ?>
+                                    <?= escape($r['department_name'] ?? '—') ?>
                                 </td>
 
-                                <td>
-                                    <?= reportPeso($r['basic_pay']) ?>
-                                </td>
+                                <td><?= reportPeso($r['basic_pay']) ?></td>
+                                <td><?= reportPeso($r['paid_leave_pay']) ?></td>
+                                <td><?= reportPeso($r['overtime_pay']) ?></td>
+                                <td><?= reportPeso($r['total_allowances']) ?></td>
+                                <td><?= reportPeso($r['total_deductions']) ?></td>
 
                                 <td>
-                                    <?= reportPeso($r['paid_leave_pay']) ?>
-                                </td>
-
-                                <td>
-                                    <?= reportPeso($r['overtime_pay']) ?>
-                                </td>
-
-                                <td>
-                                    <?= reportPeso($r['total_allowances']) ?>
-                                </td>
-
-                                <td>
-                                    <?= reportPeso($r['total_deductions']) ?>
-                                </td>
-
-                                <td>
-                                    <strong>
-                                        <?= reportPeso($r['net_pay']) ?>
-                                    </strong>
+                                    <strong><?= reportPeso($r['net_pay']) ?></strong>
                                 </td>
                             </tr>
 
@@ -1276,8 +1115,7 @@ $baseQuery = http_build_query($params);
 
                             <tr>
                                 <td colspan="8">
-                                    No employee payroll rows
-                                    for this period.
+                                    No employee payroll rows for this period.
                                 </td>
                             </tr>
 
@@ -1294,6 +1132,7 @@ $baseQuery = http_build_query($params);
         <?php endif; ?>
 
         <!-- 13TH MONTH REPORT -->
+
         <section class="rp-panel">
 
             <div class="rp-line">
@@ -1304,8 +1143,7 @@ $baseQuery = http_build_query($params);
                     </h2>
 
                     <p class="rp-muted">
-                        Annual estimate only;
-                        not a payment confirmation.
+                        Annual estimate only; not a payment confirmation.
                     </p>
                 </div>
 
@@ -1333,32 +1171,21 @@ $baseQuery = http_build_query($params);
                         value="<?= escape($to) ?>"
                     >
 
-                    <label for="year">
-                        Year
-                    </label>
+                    <label for="year">Year</label>
 
-                    <select
-                        id="year"
-                        name="year"
-                        style="width:auto"
-                    >
+                    <select id="year" name="year" style="width:auto">
 
                         <?php
                         for (
                             $y = (int)date('Y');
-                            $y >= max(
-                                2020,
-                                (int)date('Y') - 6
-                            );
+                            $y >= max(2020, (int)date('Y') - 6);
                             $y--
                         ):
                         ?>
 
                             <option
                                 value="<?= $y ?>"
-                                <?= $y === $year
-                                    ? 'selected'
-                                    : '' ?>
+                                <?= $y === $year ? 'selected' : '' ?>
                             >
                                 <?= $y ?>
                             </option>
@@ -1367,10 +1194,7 @@ $baseQuery = http_build_query($params);
 
                     </select>
 
-                    <button
-                        type="submit"
-                        class="rp-btn"
-                    >
+                    <button type="submit" class="rp-btn">
                         View
                     </button>
 
@@ -1392,53 +1216,33 @@ $baseQuery = http_build_query($params);
             <?php if (!$thirteenthAvailable): ?>
 
                 <p class="rp-muted">
-                    13th Month Pay module
-                    has not been installed.
+                    13th Month Pay module has not been installed.
                 </p>
 
             <?php elseif (!$thirteenth): ?>
 
                 <p class="rp-muted">
                     No saved <?= $year ?> draft estimates.
-                    Generate them from the
-                    13th Month Pay module.
+                    Generate them from the 13th Month Pay module.
                 </p>
 
             <?php else: ?>
 
-                <div
-                    class="rp-stats"
-                    style="margin-top:12px"
-                >
+                <div class="rp-stats" style="margin-top:12px">
 
                     <div class="rp-stat">
-                        <span class="rp-muted">
-                            Employees
-                        </span>
-
-                        <strong>
-                            <?= count($thirteenth) ?>
-                        </strong>
+                        <span class="rp-muted">Employees</span>
+                        <strong><?= count($thirteenth) ?></strong>
                     </div>
 
                     <div class="rp-stat">
-                        <span class="rp-muted">
-                            Total Estimated 13th Pay
-                        </span>
-
-                        <strong>
-                            <?= reportPeso($tmTotal) ?>
-                        </strong>
+                        <span class="rp-muted">Total Estimated 13th Pay</span>
+                        <strong><?= reportPeso($tmTotal) ?></strong>
                     </div>
 
                     <div class="rp-stat">
-                        <span class="rp-muted">
-                            Calendar Year
-                        </span>
-
-                        <strong>
-                            <?= $year ?>
-                        </strong>
+                        <span class="rp-muted">Calendar Year</span>
+                        <strong><?= $year ?></strong>
                     </div>
 
                 </div>
@@ -1470,22 +1274,12 @@ $baseQuery = http_build_query($params);
                                     </span>
                                 </td>
 
-                                <td>
-                                    <?= reportPeso($r['confirmed_basic']) ?>
-                                </td>
+                                <td><?= reportPeso($r['confirmed_basic']) ?></td>
+                                <td><?= reportPeso($r['pending_basic']) ?></td>
+                                <td><?= (int)$r['source_periods'] ?></td>
 
                                 <td>
-                                    <?= reportPeso($r['pending_basic']) ?>
-                                </td>
-
-                                <td>
-                                    <?= (int)$r['source_periods'] ?>
-                                </td>
-
-                                <td>
-                                    <strong>
-                                        <?= reportPeso($r['estimated_pay']) ?>
-                                    </strong>
+                                    <strong><?= reportPeso($r['estimated_pay']) ?></strong>
                                 </td>
                             </tr>
 
@@ -1506,10 +1300,8 @@ $baseQuery = http_build_query($params);
 </div>
 
 <!-- LOGOUT CONFIRMATION -->
-<dialog
-    class="rp-dialog"
-    id="logoutDialog"
->
+
+<dialog class="rp-dialog" id="logoutDialog">
 
     <h2>Confirm Logout</h2>
 
@@ -1517,10 +1309,7 @@ $baseQuery = http_build_query($params);
         Are you sure you want to log out?
     </p>
 
-    <div
-        class="rp-actions"
-        style="justify-content:flex-end;margin-top:18px"
-    >
+    <div class="rp-actions" style="justify-content:flex-end;margin-top:18px">
 
         <button
             type="button"
@@ -1530,10 +1319,7 @@ $baseQuery = http_build_query($params);
             Cancel
         </button>
 
-        <form
-            action="../logout.php"
-            method="POST"
-        >
+        <form action="../logout.php" method="POST">
 
             <input
                 type="hidden"
@@ -1541,10 +1327,7 @@ $baseQuery = http_build_query($params);
                 value="<?= escape(csrf_token()) ?>"
             >
 
-            <button
-                type="submit"
-                class="rp-btn"
-            >
+            <button type="submit" class="rp-btn">
                 Log Out
             </button>
 
@@ -1555,32 +1338,21 @@ $baseQuery = http_build_query($params);
 </dialog>
 
 <script>
-document.getElementById(
-    'sidebarToggle'
-)?.addEventListener('click', () => {
+document.getElementById('sidebarToggle')?.addEventListener('click', () => {
     document.body.classList.toggle('collapsed');
 });
 
-document.getElementById(
-    'openLogout'
-)?.addEventListener('click', () => {
-    document.getElementById(
-        'logoutDialog'
-    ).showModal();
+document.getElementById('openLogout')?.addEventListener('click', () => {
+    document.getElementById('logoutDialog').showModal();
 });
 
-document.getElementById(
-    'cancelLogout'
-)?.addEventListener('click', () => {
-    document.getElementById(
-        'logoutDialog'
-    ).close();
+document.getElementById('cancelLogout')?.addEventListener('click', () => {
+    document.getElementById('logoutDialog').close();
 });
 </script>
 
 <?php
-$widget = __DIR__ .
-    '/../includes/account_widget.php';
+$widget = __DIR__ . '/../includes/account_widget.php';
 
 if (is_file($widget)) {
     require $widget;
