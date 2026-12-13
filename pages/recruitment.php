@@ -1,363 +1,21 @@
-
 <?php
+declare(strict_types=1);
+
 require_once __DIR__ . '/../includes/auth.php';
 
+date_default_timezone_set('Asia/Manila');
+
 $user = require_login();
-$role = (string) $user['role_name'];
 
-$isHR = in_array(
-    $role,
-    ['administrator', 'hr_officer'],
-    true
-);
+$role = (string)($user['role_name'] ?? '');
+$userId = (int)($user['id'] ?? 0);
 
-$isApplicant = $role === 'applicant';
+$isHR = in_array($role, ['administrator', 'hr_officer'], true);
+$isApplicant = ($role === 'applicant');
 
 if (!$isHR && !$isApplicant) {
     http_response_code(403);
-    exit('403 Forbidden: Recruitment access denied.');
-}
-
-// =====================================
-// HELPERS
-// =====================================
-
-function recId($value): int
-{
-    $id = filter_var(
-        $value,
-        FILTER_VALIDATE_INT,
-        ['options' => ['min_range' => 1]]
-    );
-
-    if ($id === false || $id === null) {
-        throw new RuntimeException('Invalid record ID.');
-    }
-
-    return (int) $id;
-}
-
-function recLabel(string $value): string
-{
-    return ucwords(str_replace('_', ' ', $value));
-}
-
-function recAudit(
-    PDO $pdo,
-    int $actor,
-    ?int $target,
-    string $action,
-    string $details
-): void {
-    $stmt = $pdo->prepare(
-        'INSERT INTO audit_logs
-         (actor_user_id, target_user_id, action, details)
-         VALUES (?, ?, ?, ?)'
-    );
-
-    $stmt->execute([
-        $actor,
-        $target,
-        $action,
-        $details
-    ]);
-}
-
-// =====================================
-// AUTOMATIC APPLICANT TO EMPLOYEE
-// =====================================
-
-function recCreateEmployee(
-    PDO $pdo,
-    int $applicationId,
-    int $createdBy
-): string {
-
-    /*
-     * Get application, applicant account,
-     * job opening, position and department.
-     */
-
-    $stmt = $pdo->prepare(
-        'SELECT
-            a.id AS application_id,
-            a.user_id,
-            a.job_opening_id,
-            a.application_status,
-            a.deleted_at AS application_deleted_at,
-
-            u.full_name,
-            u.email,
-            u.role_id,
-            u.is_active,
-            u.deleted_at AS user_deleted_at,
-
-            jo.position_id,
-
-            p.position_name,
-            p.department_id
-
-         FROM job_applications a
-
-         INNER JOIN users u
-            ON u.id = a.user_id
-
-         INNER JOIN job_openings jo
-            ON jo.id = a.job_opening_id
-
-         INNER JOIN positions p
-            ON p.id = jo.position_id
-
-         WHERE a.id = ?
-
-         FOR UPDATE'
-    );
-
-    $stmt->execute([$applicationId]);
-
-    $record = $stmt->fetch(PDO::FETCH_ASSOC);
-
-    if (!$record) {
-        throw new RuntimeException(
-            'Application or applicant information not found.'
-        );
-    }
-
-    if ($record['application_deleted_at'] !== null) {
-        throw new RuntimeException(
-            'Archived applications cannot be hired.'
-        );
-    }
-
-    if ($record['user_deleted_at'] !== null) {
-        throw new RuntimeException(
-            'This applicant account has been deleted.'
-        );
-    }
-
-    $userId = (int) $record['user_id'];
-    $positionId = (int) $record['position_id'];
-    $departmentId = (int) $record['department_id'];
-
-    $fullName = trim((string) $record['full_name']);
-    $email = trim((string) $record['email']);
-
-    if ($fullName === '' || $email === '') {
-        throw new RuntimeException(
-            'Applicant name and email are required.'
-        );
-    }
-
-    if (
-        !filter_var($email, FILTER_VALIDATE_EMAIL)
-    ) {
-        throw new RuntimeException(
-            'Applicant email address is invalid.'
-        );
-    }
-
-    if ($departmentId <= 0 || $positionId <= 0) {
-        throw new RuntimeException(
-            'The selected position must have a valid department.'
-        );
-    }
-
-    /*
-     * Role IDs:
-     * 6 = Employee
-     * 7 = Applicant
-     */
-
-    $currentRole = (int) $record['role_id'];
-
-    if (!in_array($currentRole, [6, 7], true)) {
-        throw new RuntimeException(
-            'This account is not an eligible applicant account.'
-        );
-    }
-
-    // =====================================
-    // CHECK EXISTING EMPLOYEE RECORD
-    // =====================================
-
-    $stmt = $pdo->prepare(
-        'SELECT
-            id,
-            user_id,
-            employee_code
-         FROM employees
-         WHERE user_id = ?
-            OR email = ?
-         FOR UPDATE'
-    );
-
-    $stmt->execute([
-        $userId,
-        $email
-    ]);
-
-    $existingEmployees = $stmt->fetchAll(
-        PDO::FETCH_ASSOC
-    );
-
-    if (count($existingEmployees) > 1) {
-        throw new RuntimeException(
-            'Multiple employee records match this applicant. Please check the Employees table.'
-        );
-    }
-
-    $employeeCode = '';
-
-    if (!empty($existingEmployees)) {
-
-        $existing = $existingEmployees[0];
-
-        if (
-            $existing['user_id'] !== null &&
-            (int) $existing['user_id'] !== $userId
-        ) {
-            throw new RuntimeException(
-                'This email is already assigned to another employee account.'
-            );
-        }
-
-        // Link an existing employee record if user_id is NULL.
-        if ($existing['user_id'] === null) {
-
-            $stmt = $pdo->prepare(
-                'UPDATE employees
-                 SET user_id = ?
-                 WHERE id = ?
-                   AND user_id IS NULL'
-            );
-
-            $stmt->execute([
-                $userId,
-                (int) $existing['id']
-            ]);
-        }
-
-        $employeeCode = (string) $existing['employee_code'];
-
-    } else {
-
-        // =====================================
-        // GENERATE UNIQUE EMPLOYEE CODE
-        // =====================================
-
-        $lockName = 'mcdonalds_hr_employee_code';
-
-        $lockStmt = $pdo->prepare(
-            'SELECT GET_LOCK(?, 10)'
-        );
-
-        $lockStmt->execute([$lockName]);
-
-        $lockAcquired = (int) $lockStmt->fetchColumn() === 1;
-
-        if (!$lockAcquired) {
-            throw new RuntimeException(
-                'Unable to generate employee code. Please try again.'
-            );
-        }
-
-        try {
-
-            $stmt = $pdo->query(
-                "SELECT employee_code
-                 FROM employees
-                 WHERE employee_code REGEXP '^SPB-[0-9]+$'
-                 ORDER BY CAST(
-                    SUBSTRING(employee_code, 5)
-                    AS UNSIGNED
-                 ) DESC
-                 LIMIT 1"
-            );
-
-            $lastCode = $stmt->fetchColumn();
-
-            $nextNumber = 1;
-
-            if ($lastCode) {
-
-                $lastNumber = (int) substr(
-                    (string) $lastCode,
-                    4
-                );
-
-                $nextNumber = $lastNumber + 1;
-            }
-
-            $employeeCode = 'SPB-' .
-                str_pad(
-                    (string) $nextNumber,
-                    3,
-                    '0',
-                    STR_PAD_LEFT
-                );
-
-            // =====================================
-            // CREATE EMPLOYEE RECORD
-            // =====================================
-
-            $stmt = $pdo->prepare(
-                'INSERT INTO employees
-                (
-                    employee_code,
-                    user_id,
-                    full_name,
-                    email,
-                    phone,
-                    department_id,
-                    position_id,
-                    hire_date,
-                    employment_type,
-                    employment_status,
-                    created_by
-                )
-                VALUES
-                (
-                    ?, ?, ?, ?, NULL, ?, ?,
-                    CURDATE(), ?, ?, ?
-                )'
-            );
-
-            $stmt->execute([
-                $employeeCode,
-                $userId,
-                $fullName,
-                $email,
-                $departmentId,
-                $positionId,
-                'Full-time',
-                'Active',
-                $createdBy
-            ]);
-
-        } finally {
-
-            $releaseStmt = $pdo->prepare(
-                'SELECT RELEASE_LOCK(?)'
-            );
-
-            $releaseStmt->execute([$lockName]);
-        }
-    }
-
-    // =====================================
-    // CONVERT APPLICANT ACCOUNT TO EMPLOYEE
-    // =====================================
-
-    $stmt = $pdo->prepare(
-        'UPDATE users
-         SET role_id = 6,
-             is_active = 1
-         WHERE id = ?'
-    );
-
-    $stmt->execute([$userId]);
-
-    return $employeeCode;
+    exit('Access denied.');
 }
 
 $statuses = [
@@ -368,1900 +26,1961 @@ $statuses = [
     'rejected'
 ];
 
-// =====================================
-// HANDLE POST ACTIONS
-// =====================================
+function recRedirect(): never
+{
+    header('Location: recruitment.php');
+    exit;
+}
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+function recFlash(string $message, string $type = 'success'): void
+{
+    $_SESSION['recruitment_flash'] = [
+        'message' => $message,
+        'type' => $type
+    ];
+}
 
-    $flashType = 'error';
-    $flashMessage = 'Unable to process your request.';
+function recAudit(
+    PDO $pdo,
+    int $actorId,
+    ?int $targetId,
+    string $action,
+    string $details
+): void {
+    $stmt = $pdo->prepare("
+        INSERT INTO audit_logs
+            (actor_user_id, target_user_id, action, details)
+        VALUES
+            (?, ?, ?, ?)
+    ");
 
-    try {
+    $stmt->execute([
+        $actorId,
+        $targetId,
+        $action,
+        mb_substr($details, 0, 255)
+    ]);
+}
 
-        if (!valid_csrf()) {
+function recCreateEmployee(
+    PDO $pdo,
+    int $applicationId,
+    int $createdBy
+): string {
+    $stmt = $pdo->prepare("
+        SELECT
+            a.id AS application_id,
+            a.user_id,
+            a.position_applied,
+            a.application_status,
+            a.deleted_at AS application_deleted_at,
+            u.full_name,
+            u.email,
+            u.role_id,
+            u.is_active,
+            u.deleted_at AS user_deleted_at,
+            jo.position_id,
+            p.position_name,
+            p.department_id
+        FROM job_applications a
+        INNER JOIN users u ON u.id = a.user_id
+        LEFT JOIN job_openings jo ON jo.id = a.job_opening_id
+        LEFT JOIN positions p ON p.id = jo.position_id
+        WHERE a.id = ?
+        LIMIT 1
+        FOR UPDATE
+    ");
+
+    $stmt->execute([$applicationId]);
+    $application = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$application) {
+        throw new RuntimeException('Application not found.');
+    }
+
+    if ($application['application_deleted_at'] !== null) {
+        throw new RuntimeException('This application has been archived.');
+    }
+
+    if ($application['user_deleted_at'] !== null) {
+        throw new RuntimeException('The applicant account has been deleted.');
+    }
+
+    $applicantUserId = (int)$application['user_id'];
+    $applicantRoleId = (int)$application['role_id'];
+
+    if ($applicantRoleId !== 7 && $applicantRoleId !== 6) {
+        throw new RuntimeException(
+            'This account does not have a valid Applicant or Employee role.'
+        );
+    }
+
+    $positionId = (int)($application['position_id'] ?? 0);
+    $departmentId = (int)($application['department_id'] ?? 0);
+
+    if ($positionId <= 0) {
+        $positionStmt = $pdo->prepare("
+            SELECT id, department_id, position_name
+            FROM positions
+            WHERE LOWER(position_name) = LOWER(?)
+            LIMIT 1
+        ");
+
+        $positionStmt->execute([
+            $application['position_applied']
+        ]);
+
+        $position = $positionStmt->fetch(PDO::FETCH_ASSOC);
+
+        if (!$position) {
             throw new RuntimeException(
-                'Invalid security token. Refresh the page.'
+                'The applied position could not be matched to a system position.'
             );
         }
 
-        $action = (string) ($_POST['action'] ?? '');
-        $actor = (int) $user['id'];
+        $positionId = (int)$position['id'];
+        $departmentId = (int)$position['department_id'];
+    }
 
-        $pdo->beginTransaction();
+    if ($positionId <= 0 || $departmentId <= 0) {
+        throw new RuntimeException(
+            'The position or department assigned to this application is invalid.'
+        );
+    }
 
-        // =====================================
-        // UPDATE APPLICATION STATUS / HIRE
-        // =====================================
+    $employeeStmt = $pdo->prepare("
+        SELECT id, employee_code, user_id, email, deleted_at
+        FROM employees
+        WHERE user_id = ?
+           OR email = ?
+        LIMIT 1
+        FOR UPDATE
+    ");
 
-        if ($action === 'update_status' && $isHR) {
+    $employeeStmt->execute([
+        $applicantUserId,
+        $application['email']
+    ]);
 
-            $id = recId(
-                $_POST['application_id'] ?? null
+    $existingEmployee = $employeeStmt->fetch(PDO::FETCH_ASSOC);
+
+    if ($existingEmployee) {
+        if (
+            $existingEmployee['user_id'] !== null
+            && (int)$existingEmployee['user_id'] !== $applicantUserId
+        ) {
+            throw new RuntimeException(
+                'The applicant email is already linked to another employee account.'
             );
+        }
 
-            $next = strtolower(trim(
-                (string) (
-                    $_POST['application_status'] ?? ''
-                )
-            ));
+        $updateEmployee = $pdo->prepare("
+            UPDATE employees
+            SET
+                user_id = ?,
+                full_name = ?,
+                email = ?,
+                department_id = ?,
+                position_id = ?,
+                employment_status = 'Active',
+                deleted_at = NULL
+            WHERE id = ?
+        ");
 
-            if (!in_array($next, $statuses, true)) {
-                throw new RuntimeException(
-                    'Invalid application status.'
-                );
+        $updateEmployee->execute([
+            $applicantUserId,
+            $application['full_name'],
+            $application['email'],
+            $departmentId,
+            $positionId,
+            (int)$existingEmployee['id']
+        ]);
+
+        $pdo->prepare("
+            UPDATE users
+            SET role_id = 6, is_active = 1
+            WHERE id = ?
+        ")->execute([$applicantUserId]);
+
+        return (string)$existingEmployee['employee_code'];
+    }
+
+    $lockName = 'mcd_hr_employee_code';
+    $lockStmt = $pdo->prepare("SELECT GET_LOCK(?, 10)");
+    $lockStmt->execute([$lockName]);
+
+    if ((int)$lockStmt->fetchColumn() !== 1) {
+        throw new RuntimeException(
+            'Unable to generate an employee code. Please try again.'
+        );
+    }
+
+    try {
+        $lastCodeStmt = $pdo->query("
+            SELECT MAX(CAST(SUBSTRING(employee_code, 5) AS UNSIGNED))
+            FROM employees
+            WHERE employee_code REGEXP '^SPB-[0-9]+$'
+        ");
+
+        $lastNumber = (int)$lastCodeStmt->fetchColumn();
+
+        $employeeCode = 'SPB-' . str_pad(
+            (string)($lastNumber + 1),
+            3,
+            '0',
+            STR_PAD_LEFT
+        );
+
+        $insertEmployee = $pdo->prepare("
+            INSERT INTO employees (
+                employee_code,
+                user_id,
+                full_name,
+                email,
+                phone,
+                department_id,
+                position_id,
+                hire_date,
+                employment_type,
+                employment_status,
+                created_by
+            ) VALUES (
+                ?, ?, ?, ?, NULL, ?, ?, CURDATE(),
+                'Full-time', 'Active', ?
+            )
+        ");
+
+        $insertEmployee->execute([
+            $employeeCode,
+            $applicantUserId,
+            $application['full_name'],
+            $application['email'],
+            $departmentId,
+            $positionId,
+            $createdBy
+        ]);
+
+        $updateUser = $pdo->prepare("
+            UPDATE users
+            SET role_id = 6, is_active = 1
+            WHERE id = ?
+        ");
+
+        $updateUser->execute([$applicantUserId]);
+
+        return $employeeCode;
+
+    } finally {
+        $releaseStmt = $pdo->prepare("SELECT RELEASE_LOCK(?)");
+        $releaseStmt->execute([$lockName]);
+    }
+}
+
+/* =========================================================
+   HANDLE POST REQUESTS
+========================================================= */
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!valid_csrf()) {
+        recFlash('Invalid request token. Please try again.', 'error');
+        recRedirect();
+    }
+
+    $action = trim((string)($_POST['action'] ?? ''));
+
+    try {
+        if ($isHR && $action === 'update_status') {
+            $applicationId = (int)($_POST['application_id'] ?? 0);
+            $newStatus = trim((string)($_POST['application_status'] ?? ''));
+
+            if ($applicationId <= 0 || !in_array($newStatus, $statuses, true)) {
+                throw new RuntimeException('Invalid application details.');
             }
 
-            $stmt = $pdo->prepare(
-                'SELECT
-                    id,
-                    user_id,
-                    application_status,
-                    deleted_at
-                 FROM job_applications
-                 WHERE id = ?
-                 FOR UPDATE'
-            );
+            $pdo->beginTransaction();
 
-            $stmt->execute([$id]);
+            $stmt = $pdo->prepare("
+                SELECT
+                    a.id,
+                    a.user_id,
+                    a.application_status,
+                    a.deleted_at
+                FROM job_applications a
+                WHERE a.id = ?
+                LIMIT 1
+                FOR UPDATE
+            ");
 
-            $app = $stmt->fetch(PDO::FETCH_ASSOC);
+            $stmt->execute([$applicationId]);
+            $application = $stmt->fetch(PDO::FETCH_ASSOC);
 
-            if (!$app) {
-                throw new RuntimeException(
-                    'Application not found.'
-                );
-            }
-
-            if ($app['deleted_at'] !== null) {
-                throw new RuntimeException(
-                    'Restore the application first.'
-                );
+            if (!$application || $application['deleted_at'] !== null) {
+                throw new RuntimeException('Application not found.');
             }
 
             if (
-                strtolower(
-                    (string) $app['application_status']
-                ) === 'hired'
+                $application['application_status'] === 'hired'
+                && $newStatus !== 'hired'
             ) {
                 throw new RuntimeException(
-                    'This applicant has already been hired.'
+                    'A hired application cannot be changed to another status.'
                 );
             }
 
-            // =====================================
-            // HIRE APPLICANT
-            // =====================================
+            $employeeCode = null;
 
-            if ($next === 'hired') {
-
-                /*
-                 * Create employee record and convert
-                 * the applicant account in the same
-                 * database transaction.
-                 */
-
+            if ($newStatus === 'hired') {
                 $employeeCode = recCreateEmployee(
                     $pdo,
-                    $id,
-                    $actor
-                );
-
-                $stmt = $pdo->prepare(
-                    "UPDATE job_applications
-                     SET application_status = 'hired'
-                     WHERE id = ?
-                       AND application_status <> 'hired'
-                       AND deleted_at IS NULL"
-                );
-
-                $stmt->execute([$id]);
-
-                if ($stmt->rowCount() !== 1) {
-                    throw new RuntimeException(
-                        'Unable to update application status.'
-                    );
-                }
-
-                recAudit(
-                    $pdo,
-                    $actor,
-                    (int) $app['user_id'],
-                    'RECRUITMENT_HIRED',
-                    'Application #' . $id .
-                    ' hired. Employee Code: ' .
-                    $employeeCode
-                );
-
-                $flashMessage =
-                    'Applicant successfully hired! Employee record created. Employee Code: ' .
-                    $employeeCode;
-
-            } else {
-
-                // =====================================
-                // NORMAL STATUS UPDATE
-                // =====================================
-
-                $stmt = $pdo->prepare(
-                    "UPDATE job_applications
-                     SET application_status = ?
-                     WHERE id = ?
-                       AND application_status <> 'hired'
-                       AND deleted_at IS NULL"
-                );
-
-                $stmt->execute([
-                    $next,
-                    $id
-                ]);
-
-                recAudit(
-                    $pdo,
-                    $actor,
-                    (int) $app['user_id'],
-                    'RECRUITMENT_STATUS',
-                    'Application #' . $id .
-                    ': ' . $app['application_status'] .
-                    ' to ' . $next
-                );
-
-                $flashMessage = 'Application status updated.';
-            }
-
-        // =====================================
-        // ARCHIVE / RESTORE APPLICATION
-        // =====================================
-
-        } elseif (
-            in_array(
-                $action,
-                [
-                    'archive_application',
-                    'restore_application'
-                ],
-                true
-            ) && $isHR
-        ) {
-
-            $id = recId(
-                $_POST['application_id'] ?? null
-            );
-
-            $stmt = $pdo->prepare(
-                'SELECT
-                    user_id,
-                    application_status,
-                    deleted_at
-                 FROM job_applications
-                 WHERE id = ?
-                 FOR UPDATE'
-            );
-
-            $stmt->execute([$id]);
-
-            $app = $stmt->fetch(PDO::FETCH_ASSOC);
-
-            if (!$app) {
-                throw new RuntimeException(
-                    'Application not found.'
+                    $applicationId,
+                    $userId
                 );
             }
 
-            if ($action === 'archive_application') {
+            $update = $pdo->prepare("
+                UPDATE job_applications
+                SET application_status = ?
+                WHERE id = ?
+            ");
 
-                if (
-                    strtolower(
-                        (string) $app['application_status']
-                    ) === 'hired'
-                ) {
-                    throw new RuntimeException(
-                        'Hired applications cannot be archived.'
-                    );
-                }
+            $update->execute([
+                $newStatus,
+                $applicationId
+            ]);
 
-                if ($app['deleted_at'] !== null) {
-                    throw new RuntimeException(
-                        'Already archived.'
-                    );
-                }
+            $details = 'Application #' . $applicationId
+                . ' status changed to ' . $newStatus;
 
-                $pdo->prepare(
-                    'UPDATE job_applications
-                     SET deleted_at = NOW()
-                     WHERE id = ?'
-                )->execute([$id]);
-
-                $flashMessage = 'Application archived.';
-
-            } else {
-
-                if ($app['deleted_at'] === null) {
-                    throw new RuntimeException(
-                        'Application is not archived.'
-                    );
-                }
-
-                $pdo->prepare(
-                    'UPDATE job_applications
-                     SET deleted_at = NULL
-                     WHERE id = ?'
-                )->execute([$id]);
-
-                $flashMessage = 'Application restored.';
+            if ($employeeCode !== null) {
+                $details .= '. Employee code: ' . $employeeCode;
             }
 
             recAudit(
                 $pdo,
-                $actor,
-                (int) $app['user_id'],
-                strtoupper($action),
-                'Application #' . $id
+                $userId,
+                (int)$application['user_id'],
+                'recruitment_status_updated',
+                $details
             );
 
-        // =====================================
-        // CREATE JOB OPENING
-        // =====================================
+            $pdo->commit();
 
-        } elseif (
-            $action === 'add_opening' &&
+            recFlash(
+                $newStatus === 'hired'
+                    ? 'Applicant successfully hired. Employee code: ' . $employeeCode
+                    : 'Application status successfully updated.'
+            );
+
+            recRedirect();
+        }
+
+        if (
             $isHR
+            && in_array($action, ['archive_application', 'restore_application'], true)
         ) {
+            $applicationId = (int)($_POST['application_id'] ?? 0);
 
-            $positionId = recId(
-                $_POST['position_id'] ?? null
-            );
+            if ($applicationId <= 0) {
+                throw new RuntimeException('Invalid application.');
+            }
 
-            $stmt = $pdo->prepare(
-                'SELECT id
-                 FROM positions
-                 WHERE id = ?
-                 LIMIT 1'
-            );
+            $pdo->beginTransaction();
 
-            $stmt->execute([$positionId]);
+            $stmt = $pdo->prepare("
+                SELECT id, user_id, deleted_at
+                FROM job_applications
+                WHERE id = ?
+                LIMIT 1
+                FOR UPDATE
+            ");
 
-            if (!$stmt->fetchColumn()) {
+            $stmt->execute([$applicationId]);
+            $application = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$application) {
+                throw new RuntimeException('Application not found.');
+            }
+
+            if ($action === 'archive_application') {
+                if ($application['deleted_at'] === null) {
+                    $pdo->prepare("
+                        UPDATE job_applications
+                        SET deleted_at = NOW()
+                        WHERE id = ?
+                    ")->execute([$applicationId]);
+
+                    recAudit(
+                        $pdo,
+                        $userId,
+                        (int)$application['user_id'],
+                        'application_archived',
+                        'Archived application #' . $applicationId
+                    );
+                }
+
+                $message = 'Application archived successfully.';
+            } else {
+                if ($application['deleted_at'] !== null) {
+                    $pdo->prepare("
+                        UPDATE job_applications
+                        SET deleted_at = NULL
+                        WHERE id = ?
+                    ")->execute([$applicationId]);
+
+                    recAudit(
+                        $pdo,
+                        $userId,
+                        (int)$application['user_id'],
+                        'application_restored',
+                        'Restored application #' . $applicationId
+                    );
+                }
+
+                $message = 'Application restored successfully.';
+            }
+
+            $pdo->commit();
+
+            recFlash($message);
+            recRedirect();
+        }
+
+        if ($isHR && $action === 'add_opening') {
+            $positionId = (int)($_POST['position_id'] ?? 0);
+
+            if ($positionId <= 0) {
+                throw new RuntimeException('Please select a position.');
+            }
+
+            $positionStmt = $pdo->prepare("
+                SELECT p.id
+                FROM positions p
+                INNER JOIN departments d ON d.id = p.department_id
+                WHERE p.id = ?
+                  AND d.is_active = 1
+                LIMIT 1
+            ");
+
+            $positionStmt->execute([$positionId]);
+
+            if (!$positionStmt->fetchColumn()) {
                 throw new RuntimeException(
-                    'Position not found.'
+                    'The selected position is invalid or belongs to an inactive department.'
                 );
             }
 
-            $stmt = $pdo->prepare(
-                'INSERT INTO job_openings
-                 (
+            $pdo->beginTransaction();
+
+            $insert = $pdo->prepare("
+                INSERT INTO job_openings (
                     position_id,
                     is_open,
                     created_by,
                     opened_at
-                 )
-                 VALUES (?, 1, ?, NOW())'
-            );
+                ) VALUES (?, 1, ?, NOW())
+            ");
 
-            $stmt->execute([
+            $insert->execute([
                 $positionId,
-                $actor
+                $userId
             ]);
 
-            recAudit(
-                $pdo,
-                $actor,
-                null,
-                'JOB_OPENING_CREATE',
-                'Opening #' . $pdo->lastInsertId()
-            );
-
-            $flashMessage = 'Job opening created.';
-
-        // =====================================
-        // OPEN / CLOSE JOB OPENING
-        // =====================================
-
-        } elseif (
-            $action === 'toggle_opening' &&
-            $isHR
-        ) {
-
-            $id = recId(
-                $_POST['opening_id'] ?? null
-            );
-
-            $stmt = $pdo->prepare(
-                'SELECT
-                    is_open,
-                    deleted_at
-                 FROM job_openings
-                 WHERE id = ?
-                 FOR UPDATE'
-            );
-
-            $stmt->execute([$id]);
-
-            $opening = $stmt->fetch(PDO::FETCH_ASSOC);
-
-            if (
-                !$opening ||
-                $opening['deleted_at'] !== null
-            ) {
-                throw new RuntimeException(
-                    'Opening not found.'
-                );
-            }
-
-            $next = (int) $opening['is_open'] === 1
-                ? 0
-                : 1;
-
-            $pdo->prepare(
-                'UPDATE job_openings
-                 SET is_open = ?,
-                     closed_at = ?
-                 WHERE id = ?'
-            )->execute([
-                $next,
-                $next ? null : date('Y-m-d H:i:s'),
-                $id
-            ]);
+            $openingId = (int)$pdo->lastInsertId();
 
             recAudit(
                 $pdo,
-                $actor,
+                $userId,
                 null,
-                'JOB_OPENING_STATUS',
-                'Opening #' . $id .
-                ': ' . ($next ? 'Open' : 'Closed')
+                'job_opening_created',
+                'Created job opening #' . $openingId
             );
 
-            $flashMessage = 'Job opening ' .
-                ($next ? 'opened.' : 'closed.');
+            $pdo->commit();
 
-        // =====================================
-        // ARCHIVE / RESTORE JOB OPENING
-        // =====================================
+            recFlash('Job opening created successfully.');
+            recRedirect();
+        }
 
-        } elseif (
-            in_array(
-                $action,
-                [
-                    'archive_opening',
-                    'restore_opening'
-                ],
-                true
-            ) && $isHR
-        ) {
+        if ($isHR && $action === 'toggle_opening') {
+            $openingId = (int)($_POST['opening_id'] ?? 0);
 
-            $id = recId(
-                $_POST['opening_id'] ?? null
-            );
-
-            $stmt = $pdo->prepare(
-                'SELECT deleted_at
-                 FROM job_openings
-                 WHERE id = ?
-                 FOR UPDATE'
-            );
-
-            $stmt->execute([$id]);
-
-            $opening = $stmt->fetch(PDO::FETCH_ASSOC);
-
-            if (!$opening) {
-                throw new RuntimeException(
-                    'Opening not found.'
-                );
+            if ($openingId <= 0) {
+                throw new RuntimeException('Invalid job opening.');
             }
 
-            if ($action === 'archive_opening') {
+            $pdo->beginTransaction();
 
-                if ($opening['deleted_at'] !== null) {
-                    throw new RuntimeException(
-                        'Already archived.'
-                    );
-                }
-
-                $pdo->prepare(
-                    'UPDATE job_openings
-                     SET deleted_at = NOW(),
-                         is_open = 0,
-                         closed_at = NOW()
-                     WHERE id = ?'
-                )->execute([$id]);
-
-                $flashMessage = 'Opening archived.';
-
-            } else {
-
-                if ($opening['deleted_at'] === null) {
-                    throw new RuntimeException(
-                        'Opening is not archived.'
-                    );
-                }
-
-                $pdo->prepare(
-                    'UPDATE job_openings
-                     SET deleted_at = NULL
-                     WHERE id = ?'
-                )->execute([$id]);
-
-                $flashMessage =
-                    'Opening restored. Reopen it when ready.';
-            }
-
-            recAudit(
-                $pdo,
-                $actor,
-                null,
-                strtoupper($action),
-                'Opening #' . $id
-            );
-
-        // =====================================
-        // APPLICANT: APPLY FOR JOB
-        // =====================================
-
-        } elseif (
-            $action === 'apply' &&
-            $isApplicant
-        ) {
-
-            $openingId = recId(
-                $_POST['opening_id'] ?? null
-            );
-
-            $stmt = $pdo->prepare(
-                'SELECT
-                    jo.id,
-                    p.position_name
-                 FROM job_openings jo
-                 JOIN positions p
-                    ON p.id = jo.position_id
-                 WHERE jo.id = ?
-                   AND jo.is_open = 1
-                   AND jo.deleted_at IS NULL
-                 FOR UPDATE'
-            );
+            $stmt = $pdo->prepare("
+                SELECT id, is_open, deleted_at
+                FROM job_openings
+                WHERE id = ?
+                LIMIT 1
+                FOR UPDATE
+            ");
 
             $stmt->execute([$openingId]);
-
             $opening = $stmt->fetch(PDO::FETCH_ASSOC);
 
-            if (!$opening) {
-                throw new RuntimeException(
-                    'This position is not accepting applications.'
-                );
+            if (!$opening || $opening['deleted_at'] !== null) {
+                throw new RuntimeException('Job opening not found.');
             }
 
-            $stmt = $pdo->prepare(
-                'SELECT id
-                 FROM job_applications
-                 WHERE user_id = ?
-                   AND job_opening_id = ?
-                   AND deleted_at IS NULL
-                 LIMIT 1'
-            );
+            $newValue = (int)$opening['is_open'] === 1 ? 0 : 1;
 
-            $stmt->execute([
-                $actor,
+            $update = $pdo->prepare("
+                UPDATE job_openings
+                SET
+                    is_open = ?,
+                    closed_at = CASE
+                        WHEN ? = 0 THEN NOW()
+                        ELSE NULL
+                    END
+                WHERE id = ?
+            ");
+
+            $update->execute([
+                $newValue,
+                $newValue,
                 $openingId
             ]);
 
-            if ($stmt->fetchColumn()) {
+            recAudit(
+                $pdo,
+                $userId,
+                null,
+                'job_opening_status_updated',
+                'Job opening #' . $openingId
+                    . ($newValue === 1 ? ' opened.' : ' closed.')
+            );
+
+            $pdo->commit();
+
+            recFlash(
+                $newValue === 1
+                    ? 'Job opening is now open.'
+                    : 'Job opening has been closed.'
+            );
+
+            recRedirect();
+        }
+
+        if (
+            $isHR
+            && in_array($action, ['archive_opening', 'restore_opening'], true)
+        ) {
+            $openingId = (int)($_POST['opening_id'] ?? 0);
+
+            if ($openingId <= 0) {
+                throw new RuntimeException('Invalid job opening.');
+            }
+
+            $pdo->beginTransaction();
+
+            $stmt = $pdo->prepare("
+                SELECT id, deleted_at
+                FROM job_openings
+                WHERE id = ?
+                LIMIT 1
+                FOR UPDATE
+            ");
+
+            $stmt->execute([$openingId]);
+            $opening = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$opening) {
+                throw new RuntimeException('Job opening not found.');
+            }
+
+            if ($action === 'archive_opening') {
+                if ($opening['deleted_at'] === null) {
+                    $pdo->prepare("
+                        UPDATE job_openings
+                        SET deleted_at = NOW(), is_open = 0, closed_at = NOW()
+                        WHERE id = ?
+                    ")->execute([$openingId]);
+
+                    recAudit(
+                        $pdo,
+                        $userId,
+                        null,
+                        'job_opening_archived',
+                        'Archived job opening #' . $openingId
+                    );
+                }
+
+                $message = 'Job opening archived successfully.';
+            } else {
+                if ($opening['deleted_at'] !== null) {
+                    $pdo->prepare("
+                        UPDATE job_openings
+                        SET deleted_at = NULL
+                        WHERE id = ?
+                    ")->execute([$openingId]);
+
+                    recAudit(
+                        $pdo,
+                        $userId,
+                        null,
+                        'job_opening_restored',
+                        'Restored job opening #' . $openingId
+                    );
+                }
+
+                $message = 'Job opening restored successfully.';
+            }
+
+            $pdo->commit();
+
+            recFlash($message);
+            recRedirect();
+        }
+
+        if ($isApplicant && $action === 'apply') {
+            $openingId = (int)($_POST['opening_id'] ?? 0);
+
+            if ($openingId <= 0) {
+                throw new RuntimeException('Please select a valid job opening.');
+            }
+
+            $pdo->beginTransaction();
+
+            $openingStmt = $pdo->prepare("
+                SELECT
+                    jo.id,
+                    jo.position_id,
+                    p.position_name
+                FROM job_openings jo
+                INNER JOIN positions p ON p.id = jo.position_id
+                INNER JOIN departments d ON d.id = p.department_id
+                WHERE jo.id = ?
+                  AND jo.is_open = 1
+                  AND jo.deleted_at IS NULL
+                  AND d.is_active = 1
+                LIMIT 1
+                FOR UPDATE
+            ");
+
+            $openingStmt->execute([$openingId]);
+            $opening = $openingStmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$opening) {
                 throw new RuntimeException(
-                    'You have already applied for this opening.'
+                    'This job opening is no longer available.'
                 );
             }
 
-            $stmt = $pdo->prepare(
-                'INSERT INTO job_applications
-                 (
+            $duplicateStmt = $pdo->prepare("
+                SELECT id
+                FROM job_applications
+                WHERE user_id = ?
+                  AND job_opening_id = ?
+                  AND deleted_at IS NULL
+                LIMIT 1
+            ");
+
+            $duplicateStmt->execute([
+                $userId,
+                $openingId
+            ]);
+
+            if ($duplicateStmt->fetchColumn()) {
+                throw new RuntimeException(
+                    'You have already submitted an application for this position.'
+                );
+            }
+
+            $insert = $pdo->prepare("
+                INSERT INTO job_applications (
                     user_id,
                     job_opening_id,
                     position_applied,
                     application_status,
                     applied_at
-                 )
-                 VALUES (?, ?, ?, ?, NOW())'
-            );
+                ) VALUES (?, ?, ?, 'submitted', NOW())
+            ");
 
-            $stmt->execute([
-                $actor,
+            $insert->execute([
+                $userId,
                 $openingId,
-                $opening['position_name'],
-                'submitted'
+                $opening['position_name']
             ]);
+
+            $applicationId = (int)$pdo->lastInsertId();
 
             recAudit(
                 $pdo,
-                $actor,
-                $actor,
-                'JOB_APPLICATION_SUBMIT',
-                'Application #' . $pdo->lastInsertId()
+                $userId,
+                $userId,
+                'job_application_submitted',
+                'Submitted application #' . $applicationId
+                    . ' for ' . $opening['position_name']
             );
 
-            $flashMessage = 'Application submitted.';
+            $pdo->commit();
 
-        } else {
-
-            throw new RuntimeException(
-                'You are not authorized for this action.'
-            );
+            recFlash('Your application has been submitted successfully.');
+            recRedirect();
         }
 
-        $pdo->commit();
-        $flashType = 'success';
-
-    } catch (RuntimeException $e) {
-
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-
-        $flashMessage = $e->getMessage();
+        throw new RuntimeException('Invalid action.');
 
     } catch (Throwable $e) {
-
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
 
-        error_log(
-            'Recruitment: ' . $e->getMessage()
-        );
-
-        $flashMessage =
-            'Database error. Check the recruitment tables and server logs.';
+        recFlash($e->getMessage(), 'error');
+        recRedirect();
     }
-
-    $_SESSION['recruitment_flash'] = [
-        $flashType,
-        $flashMessage
-    ];
-
-    header(
-        'Location: recruitment.php',
-        true,
-        303
-    );
-
-    exit;
 }
 
-// =====================================
-// FLASH MESSAGE
-// =====================================
+/* =========================================================
+   FLASH MESSAGE
+========================================================= */
 
 $flash = $_SESSION['recruitment_flash'] ?? null;
 unset($_SESSION['recruitment_flash']);
 
-// =====================================
-// GET JOB OPENINGS
-// =====================================
-
-$openings = $pdo->query(
-    'SELECT
-        jo.id,
-        jo.is_open,
-        jo.deleted_at,
-        p.position_name,
-        d.department_name
-     FROM job_openings jo
-     JOIN positions p
-        ON p.id = jo.position_id
-     LEFT JOIN departments d
-        ON d.id = p.department_id
-     ORDER BY jo.id DESC
-     LIMIT 250'
-)->fetchAll(PDO::FETCH_ASSOC);
-
-// =====================================
-// GET POSITIONS
-// =====================================
-
-$positions = $isHR
-    ? $pdo->query(
-        'SELECT
-            p.id,
-            p.position_name,
-            d.department_name
-         FROM positions p
-         LEFT JOIN departments d
-            ON d.id = p.department_id
-         ORDER BY
-            d.department_name,
-            p.position_name'
-    )->fetchAll(PDO::FETCH_ASSOC)
-    : [];
-
-// =====================================
-// GET APPLICATIONS
-// =====================================
+/* =========================================================
+   FETCH JOB OPENINGS
+========================================================= */
 
 if ($isHR) {
+    $openingStmt = $pdo->query("
+        SELECT
+            jo.id,
+            jo.position_id,
+            jo.is_open,
+            jo.opened_at,
+            jo.closed_at,
+            jo.deleted_at,
+            p.position_name,
+            d.department_name,
+            COUNT(
+                DISTINCT CASE
+                    WHEN a.deleted_at IS NULL THEN a.id
+                    ELSE NULL
+                END
+            ) AS applicant_count
+        FROM job_openings jo
+        INNER JOIN positions p ON p.id = jo.position_id
+        INNER JOIN departments d ON d.id = p.department_id
+        LEFT JOIN job_applications a ON a.job_opening_id = jo.id
+        GROUP BY
+            jo.id,
+            jo.position_id,
+            jo.is_open,
+            jo.opened_at,
+            jo.closed_at,
+            jo.deleted_at,
+            p.position_name,
+            d.department_name
+        ORDER BY jo.opened_at DESC, jo.id DESC
+    ");
+} else {
+    $openingStmt = $pdo->prepare("
+        SELECT
+            jo.id,
+            jo.position_id,
+            jo.opened_at,
+            p.position_name,
+            d.department_name
+        FROM job_openings jo
+        INNER JOIN positions p ON p.id = jo.position_id
+        INNER JOIN departments d ON d.id = p.department_id
+        WHERE jo.is_open = 1
+          AND jo.deleted_at IS NULL
+          AND d.is_active = 1
+        ORDER BY jo.opened_at DESC
+    ");
 
-    $applications = $pdo->query(
-        'SELECT
+    $openingStmt->execute();
+}
+
+$openings = $openingStmt->fetchAll(PDO::FETCH_ASSOC);
+
+/* =========================================================
+   FETCH POSITIONS FOR HR
+========================================================= */
+
+$positions = [];
+
+if ($isHR) {
+    $positionStmt = $pdo->query("
+        SELECT
+            p.id,
+            p.position_name,
+            p.department_id,
+            d.department_name
+        FROM positions p
+        INNER JOIN departments d ON d.id = p.department_id
+        WHERE d.is_active = 1
+        ORDER BY d.department_name, p.position_name
+    ");
+
+    $positions = $positionStmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/* =========================================================
+   FETCH APPLICATIONS
+========================================================= */
+
+if ($isHR) {
+    $applicationStmt = $pdo->query("
+        SELECT
             a.id,
             a.user_id,
+            a.job_opening_id,
             a.position_applied,
             a.application_status,
             a.applied_at,
             a.deleted_at,
             u.full_name,
-            u.email
-         FROM job_applications a
-         JOIN users u
-            ON u.id = a.user_id
-         ORDER BY
-            a.applied_at DESC,
-            a.id DESC
-         LIMIT 500'
-    )->fetchAll(PDO::FETCH_ASSOC);
-
+            u.email,
+            jo.is_open,
+            p.position_name,
+            d.department_name
+        FROM job_applications a
+        INNER JOIN users u ON u.id = a.user_id
+        LEFT JOIN job_openings jo ON jo.id = a.job_opening_id
+        LEFT JOIN positions p ON p.id = jo.position_id
+        LEFT JOIN departments d ON d.id = p.department_id
+        ORDER BY
+            CASE WHEN a.deleted_at IS NULL THEN 0 ELSE 1 END,
+            a.applied_at DESC
+    ");
 } else {
+    $applicationStmt = $pdo->prepare("
+        SELECT
+            a.id,
+            a.user_id,
+            a.job_opening_id,
+            a.position_applied,
+            a.application_status,
+            a.applied_at,
+            a.deleted_at
+        FROM job_applications a
+        WHERE a.user_id = ?
+          AND a.deleted_at IS NULL
+        ORDER BY a.applied_at DESC
+    ");
 
-    $stmt = $pdo->prepare(
-        'SELECT
-            id,
-            position_applied,
-            application_status,
-            applied_at
-         FROM job_applications
-         WHERE user_id = ?
-           AND deleted_at IS NULL
-         ORDER BY
-            applied_at DESC,
-            id DESC
-         LIMIT 100'
-    );
-
-    $stmt->execute([(int) $user['id']]);
-
-    $applications = $stmt->fetchAll(
-        PDO::FETCH_ASSOC
-    );
+    $applicationStmt->execute([$userId]);
 }
 
-// =====================================
-// STATISTICS
-// =====================================
+$applications = $applicationStmt->fetchAll(PDO::FETCH_ASSOC);
 
-$total = 0;
-$inProgress = 0;
-$hiredCount = 0;
+/* =========================================================
+   STATISTICS
+========================================================= */
 
-foreach ($applications as $app) {
+$totalApplications = 0;
+$pendingApplications = 0;
+$interviewApplications = 0;
+$hiredApplications = 0;
+$activeOpenings = 0;
 
-    if (
-        array_key_exists('deleted_at', $app) &&
-        $app['deleted_at'] !== null
-    ) {
-        continue;
+if ($isHR) {
+    foreach ($applications as $application) {
+        if ($application['deleted_at'] !== null) {
+            continue;
+        }
+
+        $totalApplications++;
+
+        switch ($application['application_status']) {
+            case 'submitted':
+            case 'under_review':
+                $pendingApplications++;
+                break;
+
+            case 'for_interview':
+                $interviewApplications++;
+                break;
+
+            case 'hired':
+                $hiredApplications++;
+                break;
+        }
     }
 
-    $total++;
-
-    if ($app['application_status'] === 'hired') {
-        $hiredCount++;
-    } elseif ($app['application_status'] !== 'rejected') {
-        $inProgress++;
+    foreach ($openings as $opening) {
+        if (
+            $opening['deleted_at'] === null
+            && (int)$opening['is_open'] === 1
+        ) {
+            $activeOpenings++;
+        }
     }
 }
+
+$pageTitle = 'Recruitment Management';
 ?>
 
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-<meta charset="UTF-8">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title><?= escape($pageTitle) ?> | McDonald's HR & Payroll</title>
 
-<meta
-    name="viewport"
-    content="width=device-width, initial-scale=1"
->
+    <link rel="stylesheet" href="../css/style.css">
 
-<title>
-    Recruitment | McDonald's San Pedro Bayan
-</title>
+    <style>
+        .recruitment-page {
+            padding: 24px;
+            color: #27302a;
+            width: 100%;
+            min-width: 0;
+        }
 
-<link rel="stylesheet" href="../css/style.css">
+        .recruitment-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 16px;
+            flex-wrap: wrap;
+            margin-bottom: 24px;
+        }
 
-<style>
-:root {
-    --re-green: #718b75;
-    --re-dark: #526d57;
-    --re-border: #e3e9e1;
-    --re-red: #a04343;
-}
+        .recruitment-header h1 {
+            margin: 0 0 6px;
+            font-size: 27px;
+            font-weight: 800;
+        }
 
-.re-head {
-    margin: 26px 0 20px;
-}
+        .recruitment-header p {
+            margin: 0;
+            color: #7b847d;
+            font-size: 14px;
+        }
 
-.re-head h1 {
-    font-size: 30px;
-    margin: 0 0 8px;
-}
+        .recruitment-stats {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 16px;
+            margin-bottom: 24px;
+        }
 
-.re-muted {
-    font-size: 14px;
-    color: #788078;
-    line-height: 1.6;
-}
+        .re-stat-card {
+            background: #fff;
+            border: 1px solid #e5e9e4;
+            border-radius: 14px;
+            padding: 20px;
+            box-shadow: 0 3px 12px rgba(0, 0, 0, .035);
+        }
 
-.re-stats {
-    display: grid;
-    grid-template-columns:
-        repeat(3, minmax(0, 1fr));
-    gap: 14px;
-    margin-bottom: 20px;
-}
+        .re-stat-card span {
+            display: block;
+            color: #7b847d;
+            font-size: 13px;
+            margin-bottom: 10px;
+        }
 
-.re-stats strong {
-    display: block;
-    font-size: 30px;
-    margin-top: 8px;
-    color: var(--re-dark);
-}
+        .re-stat-card strong {
+            display: block;
+            font-size: 28px;
+            font-weight: 800;
+            color: #27302a;
+        }
 
-.re-panel {
-    margin-bottom: 20px;
-}
+        .recruitment-panel {
+            background: #fff;
+            border: 1px solid #e5e9e4;
+            border-radius: 14px;
+            padding: 22px;
+            margin-bottom: 22px;
+            box-shadow: 0 3px 12px rgba(0, 0, 0, .035);
+        }
 
-.re-panel h2 {
-    margin: 0 0 13px;
-    font-size: 22px;
-}
+        .re-panel-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+            flex-wrap: wrap;
+            margin-bottom: 18px;
+        }
 
-.re-form {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    align-items: flex-end;
-    margin-top: 15px;
-}
+        .re-panel-header h2 {
+            font-size: 18px;
+            font-weight: 800;
+            margin: 0;
+        }
 
-.re-form label {
-    display: block;
-    font-size: 13px;
-    font-weight: 700;
-    margin-bottom: 7px;
-}
+        .re-panel-header p {
+            color: #7b847d;
+            font-size: 13px;
+            margin: 5px 0 0;
+        }
 
-.re-form select,
-.re-filter,
-.re-status-select {
-    min-height: 42px;
-    padding: 10px;
-    font: inherit;
-    border: 1px solid var(--re-border);
-    border-radius: 9px;
-    color: #26332a;
-    background: white;
-}
+        .re-btn {
+            border: 0;
+            border-radius: 8px;
+            padding: 10px 15px;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 7px;
+            text-decoration: none;
+            transition: .2s ease;
+        }
 
-.re-form select {
-    min-width: 220px;
-    max-width: 100%;
-}
+        .re-btn-primary {
+            background: #da291c;
+            color: #fff;
+        }
 
-.re-filter {
-    width: 100%;
-    max-width: 370px;
-    margin: 5px 0 15px;
-}
+        .re-btn-primary:hover {
+            background: #b91f15;
+        }
 
-.re-btn {
-    border: 0;
-    border-radius: 9px;
-    padding: 10px 13px;
-    background: var(--re-green);
-    color: white;
-    font: inherit;
-    font-weight: 700;
-    cursor: pointer;
-}
+        .re-btn-secondary {
+            background: #f0f2ef;
+            color: #344037;
+        }
 
-.re-btn:hover {
-    background: var(--re-dark);
-}
+        .re-btn-secondary:hover {
+            background: #e2e7e1;
+        }
 
-.re-btn.small {
-    padding: 8px 10px;
-    font-size: 13px;
-}
+        .re-btn-success {
+            background: #e7f0e8;
+            color: #426448;
+        }
 
-.re-btn.soft {
-    background: #e8efe8;
-    color: var(--re-dark);
-}
+        .re-btn-danger {
+            background: #fff0ee;
+            color: #b42318;
+        }
 
-.re-btn.danger {
-    background: #f9e7e7;
-    color: var(--re-red);
-}
+        .re-btn-dark {
+            background: #303630;
+            color: #fff;
+        }
 
-.re-scroll {
-    overflow-x: auto;
-}
+        .re-btn:disabled {
+            opacity: .5;
+            cursor: not-allowed;
+        }
 
-.re-table {
-    width: 100%;
-    min-width: 650px;
-    border-collapse: collapse;
-}
+        .re-table-wrap {
+            width: 100%;
+            overflow-x: auto;
+        }
 
-.re-table th,
-.re-table td {
-    text-align: left;
-    vertical-align: top;
-    padding: 12px 9px;
-    border-bottom: 1px solid var(--re-border);
-    font-size: 14px;
-}
+        .re-table {
+            width: 100%;
+            border-collapse: collapse;
+            min-width: 760px;
+        }
 
-.re-table th,
-.re-table small {
-    color: #788078;
-}
+        .re-table th {
+            text-align: left;
+            padding: 13px 12px;
+            background: #f6f8f5;
+            color: #667168;
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: .5px;
+            white-space: nowrap;
+        }
 
-.re-table small {
-    display: block;
-    margin-top: 5px;
-}
+        .re-table td {
+            padding: 14px 12px;
+            border-bottom: 1px solid #edf0ec;
+            font-size: 13px;
+            vertical-align: middle;
+        }
 
-.re-chip {
-    display: inline-block;
-    padding: 6px 11px;
-    border-radius: 30px;
-    background: #eef2ee;
-    color: var(--re-dark);
-    font-size: 12px;
-    font-weight: 700;
-}
+        .re-table tbody tr:hover {
+            background: #fafbf9;
+        }
 
-.re-chip.hired {
-    background: #e3f0e4;
-    color: #2e6940;
-}
+        .re-table strong {
+            font-weight: 700;
+        }
 
-.re-chip.rejected,
-.re-chip.archived {
-    background: #f9e7e7;
-    color: var(--re-red);
-}
+        .re-muted {
+            color: #818b83;
+            font-size: 12px;
+        }
 
-.re-chip.under_review,
-.re-chip.for_interview {
-    background: #fff1d0;
-    color: #806329;
-}
+        .re-status {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 6px 10px;
+            border-radius: 30px;
+            font-size: 11px;
+            font-weight: 800;
+            text-transform: capitalize;
+            white-space: nowrap;
+        }
 
-.re-status-cell {
-    min-width: 220px;
-}
+        .status-submitted {
+            background: #edf2ff;
+            color: #3857a6;
+        }
 
-.re-status-form {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 7px;
-    margin: 8px 0;
-}
+        .status-under_review {
+            background: #fff6df;
+            color: #956500;
+        }
 
-.re-status-select {
-    min-width: 155px;
-    max-width: 100%;
-}
+        .status-for_interview {
+            background: #f0eaff;
+            color: #6841a5;
+        }
 
-.re-actions {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    flex-wrap: wrap;
-}
+        .status-hired {
+            background: #e5f5e9;
+            color: #28733c;
+        }
 
-.re-flash {
-    padding: 14px;
-    border-radius: 9px;
-    margin-bottom: 16px;
-}
+        .status-rejected {
+            background: #ffebeb;
+            color: #b42318;
+        }
 
-.re-flash.success {
-    background: #e8efe8;
-    color: var(--re-dark);
-}
+        .status-open {
+            background: #e5f5e9;
+            color: #28733c;
+        }
 
-.re-flash.error {
-    background: #f9e7e7;
-    color: var(--re-red);
-}
+        .status-closed {
+            background: #f0f2ef;
+            color: #68736a;
+        }
 
-/* GENERAL ACTION DIALOG */
+        .status-archived {
+            background: #fce8e6;
+            color: #a12a20;
+        }
 
-.re-dialog {
-    width: min(450px, 94vw);
-    border: 1px solid var(--re-border);
-    border-radius: 16px;
-    padding: 24px;
-    color: #26332a;
-}
+        .re-actions {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            flex-wrap: wrap;
+        }
 
-.re-dialog::backdrop {
-    background: rgba(20, 32, 24, 0.55);
-}
+        .re-actions form {
+            display: inline-flex;
+            margin: 0;
+        }
 
-.re-dialog-actions {
-    display: flex;
-    gap: 10px;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    margin-top: 18px;
-}
+        .re-actions .re-btn {
+            padding: 7px 10px;
+            font-size: 11px;
+        }
 
-.re-table tr[hidden] {
-    display: none;
-}
+        .re-select,
+        .re-input {
+            width: 100%;
+            padding: 11px 12px;
+            border: 1px solid #dce2dc;
+            border-radius: 8px;
+            outline: none;
+            background: #fff;
+            color: #27302a;
+            font-size: 13px;
+        }
 
-/* HIRE CONFIRMATION MODAL */
+        .re-select:focus,
+        .re-input:focus {
+            border-color: #718b75;
+            box-shadow: 0 0 0 3px rgba(113, 139, 117, .12);
+        }
 
-.re-hire-dialog {
-    width: min(440px, 92vw);
-    padding: 30px;
-    border: 1px solid var(--re-border);
-    border-radius: 18px;
-    text-align: center;
-    color: #26332a;
-    box-shadow: 0 20px 60px rgba(0, 0, 0, .18);
-}
+        .re-search {
+            width: min(300px, 100%);
+        }
 
-.re-hire-dialog::backdrop {
-    background: rgba(20, 32, 24, .58);
-    backdrop-filter: blur(3px);
-}
+        .re-empty {
+            padding: 35px 15px !important;
+            text-align: center;
+            color: #818b83;
+        }
 
-.hire-icon {
-    width: 65px;
-    height: 65px;
-    margin: 0 auto 18px;
-    border-radius: 50%;
-    background: #e5f1e6;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: #39764a;
-    font-size: 32px;
-    font-weight: bold;
-}
+        .re-alert {
+            padding: 13px 16px;
+            border-radius: 9px;
+            margin-bottom: 20px;
+            font-size: 13px;
+            font-weight: 600;
+        }
 
-.re-hire-dialog h3 {
-    font-size: 23px;
-    margin: 0 0 12px;
-    color: #344b38;
-}
+        .re-alert-success {
+            background: #e9f6ec;
+            color: #28643a;
+            border: 1px solid #cce8d2;
+        }
 
-.re-hire-dialog p {
-    color: #748075;
-    font-size: 14px;
-    line-height: 1.7;
-    margin-bottom: 22px;
-}
+        .re-alert-error {
+            background: #fff0ee;
+            color: #a52b20;
+            border: 1px solid #f5d0cb;
+        }
 
-.re-hire-dialog .re-dialog-actions {
-    justify-content: center;
-}
+        .re-modal {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 9999;
+            align-items: center;
+            justify-content: center;
+            padding: 18px;
+            background: rgba(0, 0, 0, .48);
+        }
 
-.hire-confirm-btn {
-    background: #39764a;
-    min-width: 125px;
-}
+        .re-modal.show {
+            display: flex;
+        }
 
-.hire-confirm-btn:hover {
-    background: #285c37;
-}
+        .re-modal-content {
+            background: #fff;
+            width: 100%;
+            max-width: 460px;
+            border-radius: 15px;
+            padding: 24px;
+            box-shadow: 0 15px 50px rgba(0, 0, 0, .2);
+            animation: reModalIn .2s ease;
+        }
 
-@media (max-width: 700px) {
+        @keyframes reModalIn {
+            from {
+                opacity: 0;
+                transform: translateY(10px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
 
-    .re-stats {
-        grid-template-columns: 1fr;
-    }
+        .re-modal-content h3 {
+            margin: 0 0 8px;
+            font-size: 19px;
+        }
 
-    .re-head h1 {
-        font-size: 26px;
-    }
-}
+        .re-modal-content p {
+            color: #7b847d;
+            font-size: 13px;
+            margin: 0 0 20px;
+        }
 
-@media (max-width: 480px) {
+        .re-form-group {
+            margin-bottom: 17px;
+        }
 
-    .re-hire-dialog {
-        padding: 23px 18px;
-    }
+        .re-form-group label {
+            display: block;
+            font-size: 12px;
+            font-weight: 700;
+            margin-bottom: 7px;
+        }
 
-    .re-hire-dialog .re-dialog-actions {
-        flex-direction: column-reverse;
-    }
+        .re-modal-actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 9px;
+            margin-top: 22px;
+        }
 
-    .re-hire-dialog .re-btn {
-        width: 100%;
-    }
-}
-/* ALL RECRUITMENT BUTTONS - BLACK THEME */
+        .re-archived-row {
+            opacity: .65;
+        }
 
-.re-btn,
-.re-btn.soft,
-.re-btn.danger,
-.re-btn.hire-confirm-btn,
-.hire-confirm-btn {
-    background: #000000 !important;
-    color: #ffffff !important;
-    border: 1px solid #000000 !important;
-}
+        .re-applicant-opening {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            padding: 17px;
+            border: 1px solid #e5e9e4;
+            border-radius: 11px;
+            margin-bottom: 12px;
+        }
 
-.re-btn:hover,
-.re-btn.soft:hover,
-.re-btn.danger:hover,
-.re-btn.hire-confirm-btn:hover,
-.hire-confirm-btn:hover {
-    background: #222222 !important;
-    color: #ffffff !important;
-    border-color: #222222 !important;
-}
-</style>
+        .re-applicant-opening h3 {
+            margin: 0 0 5px;
+            font-size: 15px;
+        }
 
+        .re-applicant-opening p {
+            margin: 0;
+            color: #7b847d;
+            font-size: 12px;
+        }
+
+        .re-applicant-opening form {
+            margin: 0;
+        }
+
+        @media (max-width: 1000px) {
+            .recruitment-stats {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+        }
+
+        @media (max-width: 600px) {
+            .recruitment-page {
+                padding: 15px;
+            }
+
+            .recruitment-stats {
+                grid-template-columns: 1fr 1fr;
+                gap: 10px;
+            }
+
+            .re-stat-card {
+                padding: 15px;
+            }
+
+            .re-stat-card strong {
+                font-size: 23px;
+            }
+
+            .recruitment-panel {
+                padding: 15px;
+            }
+
+            .re-applicant-opening {
+                align-items: flex-start;
+                flex-direction: column;
+            }
+
+            .re-applicant-opening .re-btn {
+                width: 100%;
+            }
+        }
+
+        /* Recruitment page layout correction */
+        body.dashboard-page {
+            margin: 0;
+            padding: 0;
+            min-height: 100vh;
+        }
+
+        body.dashboard-page .dashboard-layout {
+            display: flex;
+            align-items: stretch;
+            width: 100%;
+            min-height: 100vh;
+            margin: 0;
+            padding: 0;
+        }
+
+        body.dashboard-page .dashboard-main {
+            flex: 1;
+            min-width: 0;
+            width: auto;
+            margin: 0;
+            padding: 0;
+            overflow-x: hidden;
+        }
+
+        body.dashboard-page .recruitment-page {
+            margin: 0;
+            padding: 24px;
+            width: 100%;
+            min-height: 100vh;
+        }
+
+        @media (max-width: 600px) {
+            body.dashboard-page .recruitment-page {
+                padding: 15px;
+            }
+        }
+    </style>
 </head>
 
-<body>
+<body class="dashboard-page">
 
 <div class="dashboard-layout">
 
-    <!-- SIDEBAR -->
-    <?php require __DIR__ . '/../includes/sidebar.php'; ?>
+    <?php
+    $sidebarPath = __DIR__ . '/../includes/sidebar.php';
 
-    <!-- MAIN CONTENT -->
-    <main class="dashboard-main">
+    if (file_exists($sidebarPath)) {
+        require_once $sidebarPath;
+    }
+    ?>
 
-        <header class="topbar">
+    <div class="dashboard-main">
 
-            <div>
-                <strong>McDonald's San Pedro Bayan</strong>
-                <div class="muted">
-                    HR &amp; Payroll Management System
+        <main class="recruitment-page">
+
+            <div class="recruitment-header">
+                <div>
+                    <h1><?= $isHR ? 'Recruitment Management' : 'Available Job Openings' ?></h1>
+                    <p>
+                        <?= $isHR
+                            ? 'Manage job openings, review applicants, and process hiring.'
+                            : 'Explore available positions and track your applications.' ?>
+                    </p>
                 </div>
-            </div>
 
-            <span class="role-tag">
-                <?= escape(recLabel($role)) ?>
-            </span>
-
-        </header>
-
-        <div class="re-head">
-
-            <h1>
-                <?= $isHR
-                    ? 'Recruitment Management'
-                    : 'Job Openings &amp; My Applications' ?>
-            </h1>
-
-            <p class="re-muted">
-                <?= $isHR
-                    ? 'Manage job openings and review applications.'
-                    : 'View available positions and track your application status.' ?>
-            </p>
-
-        </div>
-
-        <?php if ($flash): ?>
-
-            <div class="re-flash <?= escape($flash[0]) ?>">
-                <?= escape($flash[1]) ?>
-            </div>
-
-        <?php endif; ?>
-
-        <!-- STATISTICS -->
-        <div class="re-stats">
-
-            <div class="dashboard-card">
-                <span class="re-muted">Applications</span>
-                <strong><?= $total ?></strong>
-            </div>
-
-            <div class="dashboard-card">
-                <span class="re-muted">In Progress</span>
-                <strong><?= $inProgress ?></strong>
-            </div>
-
-            <div class="dashboard-card">
-                <span class="re-muted">Hired</span>
-                <strong><?= $hiredCount ?></strong>
-            </div>
-
-        </div>
-
-        <!-- CREATE JOB OPENING -->
-        <?php if ($isHR): ?>
-
-            <section class="dashboard-card re-panel">
-
-                <h2>Create Job Opening</h2>
-
-                <form
-                    class="re-form"
-                    method="POST"
-                    action="recruitment.php"
-                >
-
-                    <input
-                        type="hidden"
-                        name="csrf_token"
-                        value="<?= escape(csrf_token()) ?>"
+                <?php if ($isHR): ?>
+                    <button
+                        type="button"
+                        class="re-btn re-btn-primary"
+                        onclick="openRecruitmentModal('openingModal')"
                     >
+                        + Create Job Opening
+                    </button>
+                <?php endif; ?>
+            </div>
 
-                    <input
-                        type="hidden"
-                        name="action"
-                        value="add_opening"
-                    >
+            <?php if ($flash): ?>
+                <div class="re-alert <?= ($flash['type'] ?? '') === 'error' ? 're-alert-error' : 're-alert-success' ?>">
+                    <?= escape($flash['message'] ?? '') ?>
+                </div>
+            <?php endif; ?>
 
-                    <div>
-                        <label for="positionId">Position</label>
+            <?php if ($isHR): ?>
 
-                        <select
-                            id="positionId"
-                            name="position_id"
-                            required
-                        >
+                <section class="recruitment-stats">
 
-                            <option value="">
-                                Select position
-                            </option>
-
-                            <?php foreach ($positions as $position): ?>
-
-                                <option value="<?= (int) $position['id'] ?>">
-                                    <?= escape(
-                                        (
-                                            $position['department_name']
-                                            ?? 'No department'
-                                        ) . ' — ' .
-                                        $position['position_name']
-                                    ) ?>
-                                </option>
-
-                            <?php endforeach; ?>
-
-                        </select>
+                    <div class="re-stat-card">
+                        <span>Total Applications</span>
+                        <strong><?= number_format($totalApplications) ?></strong>
                     </div>
 
-                    <button class="re-btn" type="submit">
-                        Add Opening
-                    </button>
+                    <div class="re-stat-card">
+                        <span>Pending Review</span>
+                        <strong><?= number_format($pendingApplications) ?></strong>
+                    </div>
 
-                </form>
+                    <div class="re-stat-card">
+                        <span>For Interview</span>
+                        <strong><?= number_format($interviewApplications) ?></strong>
+                    </div>
 
-            </section>
+                    <div class="re-stat-card">
+                        <span>Hired Applicants</span>
+                        <strong><?= number_format($hiredApplications) ?></strong>
+                    </div>
 
-        <?php endif; ?>
+                </section>
 
-        <!-- JOB OPENINGS -->
-        <section class="dashboard-card re-panel">
+                <section class="recruitment-panel">
 
-            <h2>
-                <?= $isHR
-                    ? 'Job Openings'
-                    : 'Available Job Openings' ?>
-            </h2>
+                    <div class="re-panel-header">
+                        <div>
+                            <h2>Job Openings</h2>
+                            <p><?= number_format($activeOpenings) ?> currently open</p>
+                        </div>
 
-            <div class="re-scroll">
+                        <input
+                            type="search"
+                            class="re-input re-search"
+                            placeholder="Search job openings..."
+                            oninput="filterRecruitmentTable(this, 'openingTable')"
+                        >
+                    </div>
 
-                <table class="re-table">
+                    <div class="re-table-wrap">
+                        <table class="re-table" id="openingTable">
+                            <thead>
+                                <tr>
+                                    <th>Position</th>
+                                    <th>Department</th>
+                                    <th>Applicants</th>
+                                    <th>Date Opened</th>
+                                    <th>Status</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
 
-                    <thead>
-                        <tr>
-                            <th>Position</th>
-                            <th>Department</th>
-                            <th>Status</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-
-                    <tbody>
-
-                        <?php foreach ($openings as $opening): ?>
-
-                            <?php
-                            if (
-                                !$isHR &&
-                                (
-                                    $opening['deleted_at'] !== null ||
-                                    (int) $opening['is_open'] !== 1
-                                )
-                            ) {
-                                continue;
-                            }
-                            ?>
-
-                            <tr>
-
-                                <td>
-                                    <strong>
-                                        <?= escape($opening['position_name']) ?>
-                                    </strong>
-                                </td>
-
-                                <td>
-                                    <?= escape(
-                                        $opening['department_name']
-                                        ?? 'Not assigned'
-                                    ) ?>
-                                </td>
-
-                                <td>
-                                    <span class="re-chip">
-                                        <?= $opening['deleted_at'] !== null
-                                            ? 'Archived'
-                                            : (
-                                                (int) $opening['is_open'] === 1
-                                                ? 'Open'
-                                                : 'Closed'
-                                            ) ?>
-                                    </span>
-                                </td>
-
-                                <td>
-
-                                    <div class="re-actions">
-
-                                        <?php if ($isHR): ?>
-
-                                            <?php if (
-                                                $opening['deleted_at'] !== null
-                                            ): ?>
-
-                                                <button
-                                                    class="re-btn small soft"
-                                                    type="button"
-                                                    data-action="restore_opening"
-                                                    data-id="<?= (int) $opening['id'] ?>"
-                                                    data-message="Restore this job opening?"
-                                                >
-                                                    Restore
-                                                </button>
-
-                                            <?php else: ?>
-
-                                                <button
-                                                    class="re-btn small soft"
-                                                    type="button"
-                                                    data-action="toggle_opening"
-                                                    data-id="<?= (int) $opening['id'] ?>"
-                                                    data-message="Change this opening's availability?"
-                                                >
-                                                    <?= (int) $opening['is_open']
-                                                        ? 'Close'
-                                                        : 'Reopen' ?>
-                                                </button>
-
-                                                <button
-                                                    class="re-btn small danger"
-                                                    type="button"
-                                                    data-action="archive_opening"
-                                                    data-id="<?= (int) $opening['id'] ?>"
-                                                    data-message="Archive this job opening?"
-                                                >
-                                                    Delete
-                                                </button>
-
-                                            <?php endif; ?>
-
-                                        <?php else: ?>
-
-                                            <form
-                                                method="POST"
-                                                action="recruitment.php"
-                                            >
-
-                                                <input
-                                                    type="hidden"
-                                                    name="csrf_token"
-                                                    value="<?= escape(csrf_token()) ?>"
-                                                >
-
-                                                <input
-                                                    type="hidden"
-                                                    name="action"
-                                                    value="apply"
-                                                >
-
-                                                <input
-                                                    type="hidden"
-                                                    name="opening_id"
-                                                    value="<?= (int) $opening['id'] ?>"
-                                                >
-
-                                                <button
-                                                    class="re-btn small"
-                                                    type="submit"
-                                                >
-                                                    Apply
-                                                </button>
-
-                                            </form>
-
-                                        <?php endif; ?>
-
-                                    </div>
-
-                                </td>
-
-                            </tr>
-
-                        <?php endforeach; ?>
-
-                    </tbody>
-
-                </table>
-
-            </div>
-
-        </section>
-
-        <!-- APPLICANT RECORDS -->
-        <section
-            class="dashboard-card re-panel"
-            id="applications"
-        >
-
-            <h2>
-                <?= $isHR
-                    ? 'Applicant Records'
-                    : 'My Applications' ?>
-            </h2>
-
-            <input
-                type="search"
-                id="applicationSearch"
-                class="re-filter"
-                placeholder="Search name, position or status..."
-                aria-label="Search applications"
-            >
-
-            <div class="re-scroll">
-
-                <table
-                    class="re-table"
-                    id="applicationsTable"
-                >
-
-                    <thead>
-                        <tr>
-
-                            <?php if ($isHR): ?>
-                                <th>Applicant</th>
-                            <?php endif; ?>
-
-                            <th>Position</th>
-                            <th>Applied</th>
-                            <th>Status</th>
-
-                        </tr>
-                    </thead>
-
-                    <tbody>
-
-                        <?php foreach ($applications as $app): ?>
-
-                            <?php
-                            $hired = strtolower(
-                                (string) $app['application_status']
-                            ) === 'hired';
-
-                            $archived = $isHR &&
-                                $app['deleted_at'] !== null;
-                            ?>
-
-                            <tr class="application-row">
-
-                                <?php if ($isHR): ?>
-
-                                    <td>
-                                        <strong>
-                                            <?= escape($app['full_name']) ?>
-                                        </strong>
-
-                                        <small>
-                                            <?= escape($app['email']) ?>
-                                        </small>
+                            <tbody>
+                            <?php if (!$openings): ?>
+                                <tr>
+                                    <td colspan="6" class="re-empty">
+                                        No job openings found.
                                     </td>
+                                </tr>
+                            <?php else: ?>
+                                <?php foreach ($openings as $opening): ?>
+                                    <?php
+                                    $archived = $opening['deleted_at'] !== null;
+                                    $isOpen = (int)$opening['is_open'] === 1;
+                                    ?>
+                                    <tr class="<?= $archived ? 're-archived-row' : '' ?>">
+                                        <td>
+                                            <strong><?= escape($opening['position_name']) ?></strong>
+                                            <?php if ($archived): ?>
+                                                <div class="re-muted">Archived</div>
+                                            <?php endif; ?>
+                                        </td>
 
-                                <?php endif; ?>
+                                        <td><?= escape($opening['department_name']) ?></td>
 
-                                <td>
-                                    <?= escape($app['position_applied']) ?>
-                                </td>
+                                        <td><?= number_format((int)$opening['applicant_count']) ?></td>
 
-                                <td>
-                                    <?= escape(
-                                        date(
-                                            'M d, Y',
-                                            strtotime($app['applied_at'])
-                                        )
-                                    ) ?>
-                                </td>
+                                        <td>
+                                            <?= escape(date('M d, Y', strtotime($opening['opened_at']))) ?>
+                                        </td>
 
-                                <!-- STATUS COLUMN -->
-                                <td class="re-status-cell">
+                                        <td>
+                                            <?php if ($archived): ?>
+                                                <span class="re-status status-archived">Archived</span>
+                                            <?php elseif ($isOpen): ?>
+                                                <span class="re-status status-open">Open</span>
+                                            <?php else: ?>
+                                                <span class="re-status status-closed">Closed</span>
+                                            <?php endif; ?>
+                                        </td>
 
-                                    <span class="re-chip <?= escape(
-                                        $app['application_status']
-                                    ) ?>">
-                                        <?= escape(
-                                            recLabel(
-                                                $app['application_status']
-                                            )
-                                        ) ?>
-                                    </span>
+                                        <td>
+                                            <div class="re-actions">
 
-                                    <?php if ($archived && !$hired): ?>
+                                                <?php if ($archived): ?>
+                                                    <form method="POST">
+                                                        <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
+                                                        <input type="hidden" name="action" value="restore_opening">
+                                                        <input type="hidden" name="opening_id" value="<?= (int)$opening['id'] ?>">
 
-                                        <small>Archived</small>
+                                                        <button
+                                                            type="submit"
+                                                            class="re-btn re-btn-success"
+                                                            onclick="return confirm('Restore this job opening?')"
+                                                        >
+                                                            Restore
+                                                        </button>
+                                                    </form>
+                                                <?php else: ?>
+                                                    <form method="POST">
+                                                        <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
+                                                        <input type="hidden" name="action" value="toggle_opening">
+                                                        <input type="hidden" name="opening_id" value="<?= (int)$opening['id'] ?>">
 
-                                        <div style="margin-top:8px">
+                                                        <button type="submit" class="re-btn re-btn-secondary">
+                                                            <?= $isOpen ? 'Close' : 'Reopen' ?>
+                                                        </button>
+                                                    </form>
 
-                                            <button
-                                                class="re-btn small soft"
-                                                type="button"
-                                                data-action="restore_application"
-                                                data-id="<?= (int) $app['id'] ?>"
-                                                data-message="Restore this application?"
-                                            >
-                                                Restore
-                                            </button>
+                                                    <form method="POST">
+                                                        <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
+                                                        <input type="hidden" name="action" value="archive_opening">
+                                                        <input type="hidden" name="opening_id" value="<?= (int)$opening['id'] ?>">
 
-                                        </div>
+                                                        <button
+                                                            type="submit"
+                                                            class="re-btn re-btn-danger"
+                                                            onclick="return confirm('Archive this job opening?')"
+                                                        >
+                                                            Archive
+                                                        </button>
+                                                    </form>
+                                                <?php endif; ?>
 
-                                    <?php elseif ($isHR && !$hired): ?>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            <?php endif; ?>
+                            </tbody>
+                        </table>
+                    </div>
 
-                                        <!-- STATUS DROPDOWN AND SAVE -->
-                                        <form
-                                            method="POST"
-                                            action="recruitment.php"
-                                            class="re-status-form"
-                                        >
+                </section>
 
-                                            <input
-                                                type="hidden"
-                                                name="csrf_token"
-                                                value="<?= escape(csrf_token()) ?>"
-                                            >
+                <section class="recruitment-panel">
 
-                                            <input
-                                                type="hidden"
-                                                name="action"
-                                                value="update_status"
-                                            >
+                    <div class="re-panel-header">
+                        <div>
+                            <h2>Applicant Records</h2>
+                            <p>Review applications and manage applicant status.</p>
+                        </div>
 
-                                            <input
-                                                type="hidden"
-                                                name="application_id"
-                                                value="<?= (int) $app['id'] ?>"
-                                            >
+                        <input
+                            type="search"
+                            class="re-input re-search"
+                            placeholder="Search applicants..."
+                            oninput="filterRecruitmentTable(this, 'applicationTable')"
+                        >
+                    </div>
 
-                                            <select
-                                                class="re-status-select"
-                                                name="application_status"
-                                                aria-label="Change application status"
-                                                required
-                                            >
+                    <div class="re-table-wrap">
+                        <table class="re-table" id="applicationTable">
 
-                                                <?php foreach ($statuses as $status): ?>
+                            <thead>
+                                <tr>
+                                    <th>Applicant</th>
+                                    <th>Position Applied</th>
+                                    <th>Department</th>
+                                    <th>Date Applied</th>
+                                    <th>Status</th>
+                                    <th>Update Status</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
 
-                                                    <option
-                                                        value="<?= escape($status) ?>"
-                                                        <?= $status === $app['application_status']
-                                                            ? 'selected'
-                                                            : '' ?>
+                            <tbody>
+                            <?php if (!$applications): ?>
+                                <tr>
+                                    <td colspan="7" class="re-empty">
+                                        No applicant records found.
+                                    </td>
+                                </tr>
+                            <?php else: ?>
+                                <?php foreach ($applications as $application): ?>
+                                    <?php
+                                    $archived = $application['deleted_at'] !== null;
+                                    $status = (string)$application['application_status'];
+                                    ?>
+                                    <tr class="<?= $archived ? 're-archived-row' : '' ?>">
+
+                                        <td>
+                                            <strong><?= escape($application['full_name']) ?></strong>
+                                            <div class="re-muted">
+                                                <?= escape($application['email']) ?>
+                                            </div>
+                                        </td>
+
+                                        <td><?= escape($application['position_applied']) ?></td>
+
+                                        <td><?= escape($application['department_name'] ?? '—') ?></td>
+
+                                        <td>
+                                            <?= escape(date('M d, Y', strtotime($application['applied_at']))) ?>
+                                        </td>
+
+                                        <td>
+                                            <span class="re-status status-<?= escape($status) ?>">
+                                                <?= escape(str_replace('_', ' ', $status)) ?>
+                                            </span>
+
+                                            <?php if ($archived): ?>
+                                                <div class="re-muted">Archived</div>
+                                            <?php endif; ?>
+                                        </td>
+
+                                        <td>
+                                            <?php if (!$archived && $status !== 'hired'): ?>
+                                                <form method="POST" class="re-actions">
+                                                    <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
+                                                    <input type="hidden" name="action" value="update_status">
+                                                    <input type="hidden" name="application_id" value="<?= (int)$application['id'] ?>">
+
+                                                    <select
+                                                        name="application_status"
+                                                        class="re-select"
+                                                        style="min-width:145px"
+                                                        required
                                                     >
-                                                        <?= escape(recLabel($status)) ?>
-                                                    </option>
+                                                        <?php foreach ($statuses as $option): ?>
+                                                            <option
+                                                                value="<?= escape($option) ?>"
+                                                                <?= $status === $option ? 'selected' : '' ?>
+                                                            >
+                                                                <?= escape(ucwords(str_replace('_', ' ', $option))) ?>
+                                                            </option>
+                                                        <?php endforeach; ?>
+                                                    </select>
 
-                                                <?php endforeach; ?>
+                                                    <button
+                                                        type="submit"
+                                                        class="re-btn re-btn-dark"
+                                                        onclick="return confirmStatusChange(this)"
+                                                    >
+                                                        Save
+                                                    </button>
+                                                </form>
+                                            <?php elseif ($status === 'hired'): ?>
+                                                <span class="re-muted">Hiring completed</span>
+                                            <?php else: ?>
+                                                <span class="re-muted">Archived record</span>
+                                            <?php endif; ?>
+                                        </td>
 
-                                            </select>
+                                        <td>
+                                            <div class="re-actions">
 
-                                            <button
-                                                type="submit"
-                                                class="re-btn small"
-                                            >
-                                                Save
-                                            </button>
+                                                <?php if ($archived): ?>
+                                                    <form method="POST">
+                                                        <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
+                                                        <input type="hidden" name="action" value="restore_application">
+                                                        <input type="hidden" name="application_id" value="<?= (int)$application['id'] ?>">
 
-                                        </form>
+                                                        <button
+                                                            type="submit"
+                                                            class="re-btn re-btn-success"
+                                                            onclick="return confirm('Restore this application?')"
+                                                        >
+                                                            Restore
+                                                        </button>
+                                                    </form>
+                                                <?php else: ?>
+                                                    <form method="POST">
+                                                        <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
+                                                        <input type="hidden" name="action" value="archive_application">
+                                                        <input type="hidden" name="application_id" value="<?= (int)$application['id'] ?>">
 
-                                        <button
-                                            class="re-btn small danger"
-                                            type="button"
-                                            data-action="archive_application"
-                                            data-id="<?= (int) $app['id'] ?>"
-                                            data-message="Archive this application?"
-                                        >
-                                            Delete
-                                        </button>
+                                                        <button
+                                                            type="submit"
+                                                            class="re-btn re-btn-danger"
+                                                            onclick="return confirm('Archive this application?')"
+                                                        >
+                                                            Archive
+                                                        </button>
+                                                    </form>
+                                                <?php endif; ?>
 
-                                    <?php endif; ?>
+                                            </div>
+                                        </td>
 
-                                </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            <?php endif; ?>
+                            </tbody>
 
-                            </tr>
+                        </table>
+                    </div>
 
+                </section>
+
+            <?php else: ?>
+
+                <section class="recruitment-panel">
+                    <div class="re-panel-header">
+                        <div>
+                            <h2>Available Positions</h2>
+                            <p>Submit an application for an available position.</p>
+                        </div>
+                    </div>
+
+                    <?php if (!$openings): ?>
+                        <div class="re-empty">
+                            There are currently no available job openings.
+                        </div>
+                    <?php else: ?>
+                        <?php foreach ($openings as $opening): ?>
+                            <div class="re-applicant-opening">
+                                <div>
+                                    <h3><?= escape($opening['position_name']) ?></h3>
+                                    <p><?= escape($opening['department_name']) ?></p>
+                                    <p>
+                                        Opened:
+                                        <?= escape(date('M d, Y', strtotime($opening['opened_at']))) ?>
+                                    </p>
+                                </div>
+
+                                <form method="POST">
+                                    <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
+                                    <input type="hidden" name="action" value="apply">
+                                    <input type="hidden" name="opening_id" value="<?= (int)$opening['id'] ?>">
+
+                                    <button
+                                        type="submit"
+                                        class="re-btn re-btn-primary"
+                                        onclick="return confirm('Submit your application for this position?')"
+                                    >
+                                        Apply Now
+                                    </button>
+                                </form>
+                            </div>
                         <?php endforeach; ?>
+                    <?php endif; ?>
+                </section>
 
-                        <?php if (!$applications): ?>
+                <section class="recruitment-panel">
 
-                            <tr>
-                                <td
-                                    colspan="<?= $isHR ? 4 : 3 ?>"
-                                    class="re-muted"
-                                >
-                                    No applications yet.
-                                </td>
-                            </tr>
+                    <div class="re-panel-header">
+                        <div>
+                            <h2>My Applications</h2>
+                            <p>Track the status of your submitted applications.</p>
+                        </div>
+                    </div>
 
-                        <?php endif; ?>
+                    <div class="re-table-wrap">
+                        <table class="re-table">
+                            <thead>
+                                <tr>
+                                    <th>Position Applied</th>
+                                    <th>Date Applied</th>
+                                    <th>Application Status</th>
+                                </tr>
+                            </thead>
 
-                    </tbody>
+                            <tbody>
+                            <?php if (!$applications): ?>
+                                <tr>
+                                    <td colspan="3" class="re-empty">
+                                        You have not submitted any applications yet.
+                                    </td>
+                                </tr>
+                            <?php else: ?>
+                                <?php foreach ($applications as $application): ?>
+                                    <?php $status = (string)$application['application_status']; ?>
+                                    <tr>
+                                        <td>
+                                            <strong><?= escape($application['position_applied']) ?></strong>
+                                        </td>
 
-                </table>
+                                        <td>
+                                            <?= escape(date('M d, Y', strtotime($application['applied_at']))) ?>
+                                        </td>
 
-            </div>
+                                        <td>
+                                            <span class="re-status status-<?= escape($status) ?>">
+                                                <?= escape(str_replace('_', ' ', $status)) ?>
+                                            </span>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            <?php endif; ?>
+                            </tbody>
+                        </table>
+                    </div>
 
-        </section>
+                </section>
 
-    </main>
+            <?php endif; ?>
+
+        </main>
+    </div>
 
 </div>
 
-<!-- GENERAL ACTION CONFIRMATION DIALOG -->
-
 <?php if ($isHR): ?>
+    <div class="re-modal" id="openingModal">
+        <div class="re-modal-content">
 
-<dialog class="re-dialog" id="actionDialog">
+            <h3>Create Job Opening</h3>
+            <p>Select the position you want to make available for applicants.</p>
 
-    <h3>Confirm Action</h3>
+            <form method="POST">
+                <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
+                <input type="hidden" name="action" value="add_opening">
 
-    <p id="actionDescription"></p>
+                <div class="re-form-group">
+                    <label for="position_id">Position</label>
 
-    <form method="POST" action="recruitment.php">
+                    <select
+                        name="position_id"
+                        id="position_id"
+                        class="re-select"
+                        required
+                    >
+                        <option value="">Select a position</option>
 
-        <input
-            type="hidden"
-            name="csrf_token"
-            value="<?= escape(csrf_token()) ?>"
-        >
+                        <?php foreach ($positions as $position): ?>
+                            <option value="<?= (int)$position['id'] ?>">
+                                <?= escape($position['position_name']) ?>
+                                — <?= escape($position['department_name']) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
 
-        <input
-            type="hidden"
-            name="action"
-            id="dialogAction"
-        >
+                <div class="re-modal-actions">
+                    <button
+                        type="button"
+                        class="re-btn re-btn-secondary"
+                        onclick="closeRecruitmentModal('openingModal')"
+                    >
+                        Cancel
+                    </button>
 
-        <input
-            type="hidden"
-            name="application_id"
-            id="dialogApplicationId"
-        >
-
-        <input
-            type="hidden"
-            name="opening_id"
-            id="dialogOpeningId"
-        >
-
-        <div class="re-dialog-actions">
-
-            <button
-                class="re-btn soft"
-                type="button"
-                onclick="document.getElementById('actionDialog').close()"
-            >
-                Cancel
-            </button>
-
-            <button class="re-btn" type="submit">
-                Confirm
-            </button>
+                    <button type="submit" class="re-btn re-btn-primary">
+                        Create Opening
+                    </button>
+                </div>
+            </form>
 
         </div>
-
-    </form>
-
-</dialog>
-
-<!-- HIRE CONFIRMATION MODAL -->
-
-<dialog
-    class="re-hire-dialog"
-    id="hireConfirmDialog"
->
-
-    <div class="hire-icon">
-        ✓
     </div>
-
-    <h3>Confirm Hiring</h3>
-
-    <p>
-        Are you sure you want to hire this applicant?
-        Once confirmed, the application will be marked
-        as Hired, the applicant account will become an
-        Employee account, and an employee record will
-        automatically be created.
-    </p>
-
-    <form
-        method="POST"
-        action="recruitment.php"
-        id="hireConfirmForm"
-    >
-
-        <input
-            type="hidden"
-            name="csrf_token"
-            id="hireConfirmCsrf"
-        >
-
-        <input
-            type="hidden"
-            name="action"
-            value="update_status"
-        >
-
-        <input
-            type="hidden"
-            name="application_id"
-            id="hireConfirmApplicationId"
-        >
-
-        <input
-            type="hidden"
-            name="application_status"
-            value="hired"
-        >
-
-        <div class="re-dialog-actions">
-
-            <button
-                type="button"
-                class="re-btn soft"
-                onclick="document.getElementById('hireConfirmDialog').close()"
-            >
-                Cancel
-            </button>
-
-            <button
-                type="submit"
-                class="re-btn hire-confirm-btn"
-            >
-                Confirm Hire
-            </button>
-
-        </div>
-
-    </form>
-
-</dialog>
-
 <?php endif; ?>
-
-<!-- LOGOUT DIALOG -->
-
-<dialog
-    class="confirm-dialog"
-    id="logoutDialog"
->
-
-    <h3>Confirm Logout</h3>
-
-    <p>Are you sure you want to log out?</p>
-
-    <div class="dialog-actions">
-
-        <button
-            class="dialog-btn"
-            type="button"
-            onclick="document.getElementById('logoutDialog').close()"
-        >
-            Cancel
-        </button>
-
-        <form action="../logout.php" method="POST">
-
-            <input
-                type="hidden"
-                name="csrf_token"
-                value="<?= escape(csrf_token()) ?>"
-            >
-
-            <button
-                class="dialog-btn confirm"
-                type="submit"
-            >
-                Log Out
-            </button>
-
-        </form>
-
-    </div>
-
-</dialog>
 
 <script>
-// =====================================
-// SIDEBAR
-// =====================================
+function openRecruitmentModal(id) {
+    const modal = document.getElementById(id);
 
-document.getElementById(
-    'sidebarToggle'
-)?.addEventListener('click', () => {
+    if (modal) {
+        modal.classList.add('show');
+    }
+}
 
-    document.body.classList.toggle('collapsed');
+function closeRecruitmentModal(id) {
+    const modal = document.getElementById(id);
 
-});
+    if (modal) {
+        modal.classList.remove('show');
+    }
+}
 
-// =====================================
-// LOGOUT
-// =====================================
-
-document.getElementById(
-    'openLogout'
-)?.addEventListener('click', () => {
-
-    document.getElementById(
-        'logoutDialog'
-    ).showModal();
-
-});
-
-// =====================================
-// SEARCH APPLICANTS
-// =====================================
-
-document.getElementById(
-    'applicationSearch'
-)?.addEventListener('input', e => {
-
-    const q = e.currentTarget.value
-        .toLowerCase()
-        .trim();
-
-    document.querySelectorAll(
-        '#applicationsTable .application-row'
-    ).forEach(row => {
-
-        row.hidden = !row.textContent
-            .toLowerCase()
-            .includes(q);
-
-    });
-
-});
-
-// =====================================
-// HR ACTION CONFIRMATION
-// =====================================
-
-<?php if ($isHR): ?>
-
-document.querySelectorAll(
-    '[data-action]'
-).forEach(button => {
-
-    button.addEventListener('click', () => {
-
-        const action = button.dataset.action;
-
-        document.getElementById(
-            'dialogAction'
-        ).value = action;
-
-        document.getElementById(
-            'dialogApplicationId'
-        ).value = action.includes('application')
-            ? button.dataset.id
-            : '';
-
-        document.getElementById(
-            'dialogOpeningId'
-        ).value = action.includes('opening')
-            ? button.dataset.id
-            : '';
-
-        document.getElementById(
-            'actionDescription'
-        ).textContent = button.dataset.message;
-
-        document.getElementById(
-            'actionDialog'
-        ).showModal();
-
-    });
-
-});
-
-// =====================================
-// CONFIRM HIRED STATUS - CUSTOM MODAL
-// =====================================
-
-document.querySelectorAll(
-    'form.re-status-form'
-).forEach(form => {
-
-    form.addEventListener('submit', e => {
-
-        const status = form.querySelector(
-            'select[name="application_status"]'
-        )?.value;
-
-        if (status === 'hired') {
-
-            e.preventDefault();
-
-            const dialog = document.getElementById(
-                'hireConfirmDialog'
-            );
-
-            document.getElementById(
-                'hireConfirmApplicationId'
-            ).value = form.querySelector(
-                'input[name="application_id"]'
-            ).value;
-
-            document.getElementById(
-                'hireConfirmCsrf'
-            ).value = form.querySelector(
-                'input[name="csrf_token"]'
-            ).value;
-
-            dialog.showModal();
-
+document.querySelectorAll('.re-modal').forEach(function(modal) {
+    modal.addEventListener('click', function(event) {
+        if (event.target === modal) {
+            modal.classList.remove('show');
         }
-
     });
-
 });
 
-<?php endif; ?>
+function filterRecruitmentTable(input, tableId) {
+    const searchValue = input.value.toLowerCase();
+    const table = document.getElementById(tableId);
 
+    if (!table) {
+        return;
+    }
+
+    const rows = table.querySelectorAll('tbody tr');
+
+    rows.forEach(function(row) {
+        const text = row.textContent.toLowerCase();
+        row.style.display = text.includes(searchValue) ? '' : 'none';
+    });
+}
+
+function confirmStatusChange(button) {
+    const form = button.closest('form');
+    const select = form.querySelector('select[name="application_status"]');
+
+    if (!select) {
+        return false;
+    }
+
+    const selectedStatus = select.value;
+
+    if (selectedStatus === 'hired') {
+        return confirm(
+            'Confirm hiring this applicant?\n\n' +
+            'This will create an employee record, assign an employee code, ' +
+            'and change the account role from Applicant to Employee.'
+        );
+    }
+
+    return confirm(
+        'Update this application status to "' +
+        selectedStatus.replaceAll('_', ' ') +
+        '"?'
+    );
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    const sidebarToggle = document.getElementById('sidebarToggle');
+    const sidebar = document.querySelector('.sidebar');
+
+    if (sidebarToggle && sidebar) {
+        sidebarToggle.addEventListener('click', function() {
+            sidebar.classList.toggle('active');
+        });
+    }
+});
 </script>
 
-<!-- ACCOUNT INFO -->
-
 <?php
-$widgetPath =
-    __DIR__ . '/../includes/account_widget.php';
+$accountWidgetPath = __DIR__ . '/../includes/account_widget.php';
 
-if (is_file($widgetPath)) {
-    require $widgetPath;
+if (file_exists($accountWidgetPath)) {
+    require_once $accountWidgetPath;
 }
 ?>
 

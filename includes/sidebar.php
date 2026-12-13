@@ -8,32 +8,46 @@ $navPage = basename((string)($_SERVER['SCRIPT_NAME'] ?? ''));
 
 $navBase = '/mcdonalds_hr_payroll/';
 
-$navHR = in_array($navRole, ['administrator', 'hr_officer'], true);
+$navHR = in_array($navRole, [
+    'administrator',
+    'hr_officer'
+], true);
 
 $navPayroll = in_array($navRole, [
-    'administrator', 'hr_officer', 'payroll_officer'
+    'administrator',
+    'hr_officer',
+    'payroll_officer'
 ], true);
 
 $navContributions = in_array($navRole, [
-    'administrator', 'payroll_officer'
+    'administrator',
+    'payroll_officer'
 ], true);
 
 $navPayments = in_array($navRole, [
-    'administrator', 'payroll_officer',
-    'hr_officer', 'finance_officer'
+    'administrator',
+    'payroll_officer',
+    'hr_officer',
+    'finance_officer'
 ], true);
 
 $navEmployee = $navRole === 'employee';
 $navApplicant = $navRole === 'applicant';
 
 $navBenefits = in_array($navRole, [
-    'administrator', 'hr_officer', 'payroll_officer',
-    'finance_officer', 'department_manager', 'employee'
+    'administrator',
+    'hr_officer',
+    'payroll_officer',
+    'finance_officer',
+    'department_manager',
+    'employee'
 ], true);
 
 $navPerformance = in_array($navRole, [
-    'administrator', 'hr_officer',
-    'department_manager', 'employee'
+    'administrator',
+    'hr_officer',
+    'department_manager',
+    'employee'
 ], true);
 
 $navAdmin = $navRole === 'administrator';
@@ -50,20 +64,39 @@ $navItems = [];
 
 $navItems[] = ['dashboard.php', 'Dashboard', '⌂'];
 
+// EMPLOYEE PERSONAL MODULES
+if ($navEmployee) {
+    $navItems[] = [
+        'pages/attendance.php',
+        'My Attendance',
+        '◷'
+    ];
+
+    $navItems[] = [
+        'pages/leave.php',
+        'My Leave',
+        '▦'
+    ];
+}
+
+// HR MANAGEMENT MODULES
 if ($navHR) {
     $navItems[] = ['pages/employees.php', 'Employees', '♟'];
+    $navItems[] = ['pages/departments.php', 'Departments', '▦'];
     $navItems[] = ['pages/recruitment.php', 'Recruitment', '▤'];
     $navItems[] = ['pages/attendance.php', 'Attendance', '◷'];
     $navItems[] = ['pages/leave.php', 'Leave', '▦'];
     $navItems[] = ['pages/overtime.php', 'Overtime', '◴'];
 }
 
+// PAYROLL MODULES
 if ($navRole === 'administrator' || $navRole === 'payroll_officer') {
     $navItems[] = ['pages/pay_settings.php', 'Salary Settings', '⚙'];
 }
 
 if ($navPayroll) {
     $navItems[] = ['pages/payroll.php', 'Payroll', '₱'];
+    $navItems[] = ['pages/thirteenth_month.php', '13th Month Pay', '₱'];
 }
 
 if ($navContributions) {
@@ -72,10 +105,6 @@ if ($navContributions) {
         'Government Contributions',
         '₱'
     ];
-}
-
-if ($navPayroll) {
-    $navItems[] = ['pages/thirteenth_month.php', '13th Month Pay', '₱'];
 }
 
 if ($navBenefits) {
@@ -106,17 +135,15 @@ if ($navPayroll) {
     $navItems[] = ['pages/reports.php', 'Reports', '▥'];
 }
 
+// ADMINISTRATOR MODULES
 if ($navAdmin) {
     $navItems[] = ['pages/users.php', 'Users & Roles', '♙'];
     $navItems[] = ['pages/audit_logs.php', 'Audit Logs', '☷'];
     $navItems[] = ['pages/system_check.php', 'System Check', '✓'];
-    $navItems[] = [
-        'pages/end_to_end_test.php',
-        'End-to-End Testing',
-        '✓'
-    ];
+    $navItems[] = ['pages/end_to_end_test.php', 'End-to-End Testing', '✓'];
 }
 
+// APPLICANT MODULES
 if ($navApplicant) {
     $navItems[] = ['pages/recruitment.php', 'My Application', '▤'];
 }
@@ -146,8 +173,12 @@ $navIsActive = static function (
         </div>
 
         <div class="sidebar-brand-text">
-            <strong style="font-family: Arial, Helvetica, sans-serif !important;">McDonald's</strong>
-            <span style="font-family: Arial, Helvetica, sans-serif !important;">HR &amp; Payroll</span>
+            <strong style="font-family: Arial, Helvetica, sans-serif !important;">
+                McDonald's
+            </strong>
+            <span style="font-family: Arial, Helvetica, sans-serif !important;">
+                HR &amp; Payroll
+            </span>
         </div>
 
     </div>
@@ -179,7 +210,6 @@ $navIsActive = static function (
                 <?= $active ? 'aria-current="page"' : '' ?>
                 title="<?= escape($label) ?>"
             >
-
                 <span class="sidebar-icon" aria-hidden="true">
                     <?= escape($icon) ?>
                 </span>
@@ -187,7 +217,6 @@ $navIsActive = static function (
                 <span class="sidebar-text">
                     <?= escape($label) ?>
                 </span>
-
             </a>
 
         <?php endforeach; ?>
@@ -204,11 +233,8 @@ $navIsActive = static function (
             type="button"
             title="Log Out"
         >
-
             <span class="sidebar-icon" aria-hidden="true">⇥</span>
-
             <span class="sidebar-text">Log Out</span>
-
         </button>
 
     </div>

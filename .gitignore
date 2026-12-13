@@ -5,6 +5,9 @@ db.php
 config/database.php
 config/db.php
 
+# Google OAuth credentials
+config/google.php
+
 # Environment secrets
 .env
 .env.*

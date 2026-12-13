@@ -1,4 +1,3 @@
-
 <?php
 require_once __DIR__ . '/includes/auth.php';
 
@@ -15,6 +14,9 @@ $errors = [];
 $fullName = '';
 $email = '';
 $selectedOpening = '';
+
+$googleLoginError = (string)($_SESSION['google_login_error'] ?? '');
+unset($_SESSION['google_login_error']);
 
 try {
     $stmt = $pdo->query(
@@ -628,6 +630,61 @@ if (isset($_GET['registered'])) {
         }
 
         /* =====================================
+           GOOGLE SIGN-IN BUTTON
+        ===================================== */
+
+        .auth-page .google-divider {
+            display: flex;
+            align-items: center;
+            gap: 13px;
+            margin: 22px 0 17px;
+            color: #999999;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 1.5px;
+        }
+
+        .auth-page .google-divider::before,
+        .auth-page .google-divider::after {
+            content: "";
+            flex: 1;
+            height: 1px;
+            background: var(--mc-border);
+        }
+
+        .auth-page .google-btn {
+            width: 100%;
+            min-height: 51px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            padding: 12px 18px;
+            border: 1px solid #DADCE0;
+            border-radius: 10px;
+            background: #FFFFFF;
+            color: #3C4043;
+            font-family: Arial, Helvetica, sans-serif;
+            font-size: 14px;
+            font-weight: 700;
+            text-decoration: none;
+            transition: 0.2s ease;
+        }
+
+        .auth-page .google-btn:hover {
+            background: #F8F9FA;
+            border-color: #BFC4CA;
+            box-shadow: 0 3px 10px rgba(0,0,0,0.08);
+            transform: translateY(-1px);
+        }
+
+        .auth-page .google-btn svg {
+            width: 20px;
+            height: 20px;
+            flex-shrink: 0;
+        }
+
+        /* =====================================
            FOOTER
         ===================================== */
 
@@ -840,6 +897,14 @@ if (isset($_GET['registered'])) {
 
             <?php endif; ?>
 
+            <?php if ($googleLoginError !== '' && $view === 'login'): ?>
+
+                <div class="error-box">
+                    <p><?= escape($googleLoginError) ?></p>
+                </div>
+
+            <?php endif; ?>
+
             <?php if ($errors): ?>
 
                 <div class="error-box">
@@ -930,6 +995,24 @@ if (isset($_GET['registered'])) {
                     </button>
 
                 </form>
+
+                <div class="google-divider">
+                    OR
+                </div>
+
+                <a
+                    href="google_login.php"
+                    class="google-btn"
+                >
+                    <svg viewBox="0 0 48 48" aria-hidden="true">
+                        <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5Z" transform="translate(0 4)"/>
+                        <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.25 5.47-4.73 7.16l7.27 5.64c4.24-3.91 7.5-9.68 7.5-17.27Z"/>
+                        <path fill="#FBBC05" d="M10.53 28.59A14.4 14.4 0 0 1 9.75 24c0-1.59.27-3.13.75-4.59l-7.98-6.19A23.9 23.9 0 0 0 0 24c0 3.88.93 7.55 2.56 10.78l7.97-6.19Z" transform="translate(0 4)"/>
+                        <path fill="#34A853" d="M24 48c6.47 0 11.9-2.13 15.87-5.79l-7.27-5.64c-2.02 1.36-4.61 2.18-8.6 2.18-6.26 0-11.57-4.22-13.46-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48Z"/>
+                    </svg>
+
+                    Continue with Google
+                </a>
 
                 <div class="brand-footer">
                     <span>✦</span>
