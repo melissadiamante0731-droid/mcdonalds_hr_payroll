@@ -643,20 +643,22 @@ $isDraft = $selected &&
 .slip-title h1 {
     margin: 0 0 5px;
     font-size: 30px;
+    color: #252525;
 }
 
 .slip-muted {
-    color: #6c7b6e;
+    color: #666666;
     line-height: 1.5;
     font-size: 14px;
 }
 
 .slip-card {
-    border: 1px solid #e3e9e1;
-    background: #fff;
+    border: 1px solid #E5E5E5;
+    background: #FFFFFF;
     border-radius: 15px;
     padding: 20px;
     margin: 16px 0;
+    color: #252525;
 }
 
 .slip-toolbar {
@@ -669,9 +671,10 @@ $isDraft = $selected &&
 
 .slip-toolbar select {
     padding: 10px 12px;
-    border: 1px solid #d9e3d9;
+    border: 1px solid #D8D8D8;
     border-radius: 9px;
-    background: white;
+    background: #FFFFFF;
+    color: #252525;
     font: inherit;
     max-width: 100%;
 }
@@ -680,16 +683,26 @@ $isDraft = $selected &&
     border: 0;
     border-radius: 9px;
     padding: 10px 15px;
-    background: #718b75;
-    color: #fff;
+    background: #DA291C;
+    color: #FFFFFF;
     cursor: pointer;
     font: inherit;
     font-weight: 600;
+    transition: background 0.2s ease, transform 0.2s ease;
+}
+
+.slip-btn:hover {
+    background: #B51F16;
+    transform: translateY(-1px);
 }
 
 .slip-btn.secondary {
-    background: #e7eee7;
-    color: #355b3d;
+    background: #FFC72C;
+    color: #252525;
+}
+
+.slip-btn.secondary:hover {
+    background: #E6AE13;
 }
 
 .slip-summary {
@@ -702,30 +715,38 @@ $isDraft = $selected &&
     display: flex;
     justify-content: space-between;
     gap: 14px;
-    border-bottom: 1px solid #e8eee8;
+    border-bottom: 1px solid #EAEAEA;
     padding: 10px 0;
 }
 
 .slip-line span {
-    color: #617064;
+    color: #555555;
 }
 
 .slip-line strong {
     text-align: right;
+    color: #252525;
 }
 
 .slip-net {
     font-size: 19px;
-    color: #2d5e36;
+    color: #252525;
     font-weight: 700;
-    background: #f1f7f1;
+    background: #FFF5D6;
+    border: 1px solid #FFC72C;
     padding: 12px;
     border-radius: 9px;
 }
 
+.slip-net span,
+.slip-net strong {
+    color: #252525;
+}
+
 .slip-status {
-    background: #f5eddc;
-    color: #7b5f33;
+    display: inline-block;
+    background: #FFF0C2;
+    color: #765300;
     padding: 5px 10px;
     border-radius: 25px;
     font-size: 12px;
@@ -735,20 +756,23 @@ $isDraft = $selected &&
 .slip-alert {
     padding: 13px 15px;
     border-radius: 10px;
-    background: #fff3e3;
-    color: #73532e;
+    background: #FFF5D6;
+    border: 1px solid #FFC72C;
+    color: #664B00;
     margin: 12px 0;
     line-height: 1.55;
 }
 
 .slip-alert.error {
-    background: #fae5e5;
-    color: #913f3f;
+    background: #FCE9E7;
+    border-color: #DA291C;
+    color: #9D2018;
 }
 
 .slip-alert.success {
-    background: #e3f1e4;
-    color: #31613a;
+    background: #FCE9E7;
+    border-color: #DA291C;
+    color: #9D2018;
 }
 
 .slip-review textarea {
@@ -757,16 +781,26 @@ $isDraft = $selected &&
     min-height: 92px;
     resize: vertical;
     padding: 11px;
-    border: 1px solid #d9e3d9;
+    border: 1px solid #D8D8D8;
     border-radius: 10px;
     font: inherit;
+    color: #252525;
+    background: #FFFFFF;
+}
+
+.slip-review textarea:focus,
+.slip-review select:focus,
+.slip-toolbar select:focus {
+    outline: 2px solid #FFC72C;
+    border-color: #DA291C;
 }
 
 .slip-review select {
     padding: 10px;
-    border: 1px solid #d9e3d9;
+    border: 1px solid #D8D8D8;
     border-radius: 9px;
-    background: white;
+    background: #FFFFFF;
+    color: #252525;
 }
 
 .slip-table {
@@ -777,9 +811,16 @@ $isDraft = $selected &&
 .slip-table th,
 .slip-table td {
     padding: 10px;
-    border-bottom: 1px solid #e8eee8;
+    border-bottom: 1px solid #EAEAEA;
     text-align: left;
     font-size: 14px;
+    color: #252525;
+}
+
+.slip-table th {
+    background: #FFF5D6;
+    color: #252525;
+    font-weight: 700;
 }
 
 .slip-table th:last-child,
@@ -788,16 +829,16 @@ $isDraft = $selected &&
 }
 
 .slip-dialog {
-    border: 1px solid #dce6dc;
+    border: 1px solid #FFC72C;
     border-radius: 16px;
     padding: 24px;
     width: min(450px, 94vw);
-    background: white;
-    color: #253a2b;
+    background: #FFFFFF;
+    color: #252525;
 }
 
 .slip-dialog::backdrop {
-    background: rgba(13, 24, 16, .55);
+    background: rgba(0, 0, 0, .55);
 }
 
 .slip-actions {
@@ -810,7 +851,7 @@ $isDraft = $selected &&
 .slip-watermark {
     font-size: 14px;
     letter-spacing: 1px;
-    color: #9b5e35;
+    color: #DA291C;
     font-weight: 800;
 }
 
@@ -822,7 +863,7 @@ $isDraft = $selected &&
 
 @media print {
     body {
-        background: white !important;
+        background: #FFFFFF !important;
     }
 
     .sidebar,
@@ -853,7 +894,7 @@ $isDraft = $selected &&
     }
 
     .slip-alert {
-        border: 1px solid #af9d82;
+        border: 1px solid #DA291C;
         print-color-adjust: exact;
     }
 }

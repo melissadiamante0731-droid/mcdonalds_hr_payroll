@@ -1,4 +1,3 @@
-
 <?php
 require_once __DIR__ . '/includes/auth.php';
 
@@ -496,29 +495,18 @@ $moduleIcons = [
     <link rel="stylesheet" href="css/style.css">
 
     <style>
-        /* MCDONALD'S BRAND FONT */
-
-        @font-face {
-            font-family: 'McLawsuit';
-            src: url('assets/fonts/mclawsui.ttf') format('truetype');
-            font-weight: normal;
-            font-style: normal;
-            font-display: swap;
-        }
-
-        /* TOPBAR BRAND */
+        /* ALL DASHBOARD TEXT USES THE GLOBAL ARIAL FONT.
+           McLawsuit is reserved for the sidebar logo only. */
 
         .dh-topbar .dh-brand-info strong {
-            font-family: 'McLawsuit', Arial, sans-serif !important;
+            font-family: Arial, Helvetica, sans-serif !important;
             font-size: 21px;
             letter-spacing: 0.3px;
-            font-weight: normal;
+            font-weight: 700;
         }
 
-        /* HERO BRAND LABEL */
-
         .dh-hero .dh-eyebrow {
-            font-family: 'McLawsuit', Arial, sans-serif !important;
+            font-family: Arial, Helvetica, sans-serif !important;
             letter-spacing: 1.2px;
         }
 
@@ -547,13 +535,6 @@ $moduleIcons = [
             stroke-width: 9;
             stroke-linecap: round;
             stroke-linejoin: round;
-        }
-
-        /* FOOTER BRAND */
-
-        .dh-footer strong {
-            font-family: 'McLawsuit', Arial, sans-serif !important;
-            font-weight: normal;
         }
 
         @media (max-width: 900px) {

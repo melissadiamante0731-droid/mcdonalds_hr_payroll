@@ -1,4 +1,3 @@
-
 <?php
 require_once __DIR__ . '/../includes/auth.php';
 
@@ -762,11 +761,12 @@ $roleLabel = ucwords(
 
 <style>
 .pa-page {
-    --pa-primary: #607e66;
-    --pa-dark: #25362a;
-    --pa-muted: #708075;
-    --pa-border: #e3eae4;
-    --pa-soft: #f7faf7;
+    --pa-primary: #DA291C;
+    --pa-dark: #252525;
+    --pa-muted: #777777;
+    --pa-border: #E5E5E5;
+    --pa-soft: #FFF9E8;
+
     color: var(--pa-dark);
 }
 
@@ -783,6 +783,7 @@ $roleLabel = ucwords(
     font-size: 29px;
     margin: 0 0 6px;
     letter-spacing: -.5px;
+    color: #252525;
 }
 
 .pa-muted {
@@ -793,7 +794,7 @@ $roleLabel = ucwords(
 }
 
 .pa-panel {
-    background: #fff;
+    background: #FFFFFF;
     border: 1px solid var(--pa-border);
     border-radius: 13px;
     padding: 20px;
@@ -829,22 +830,33 @@ $roleLabel = ucwords(
     border: none;
     border-radius: 9px;
     padding: 10px 16px;
-    background: var(--pa-primary);
-    color: #fff;
+    background: #DA291C;
+    color: #FFFFFF;
     font: inherit;
     font-size: 13px;
     font-weight: 700;
     cursor: pointer;
     text-decoration: none;
+    transition: background .2s ease, transform .2s ease;
 }
 
 .pa-btn:hover:not(:disabled) {
-    background: #4b6952;
+    background: #B51F16;
+    color: #FFFFFF;
+}
+
+.pa-btn:active:not(:disabled) {
+    transform: translateY(1px);
 }
 
 .pa-btn.secondary {
-    background: #edf3ed;
-    color: #46674d;
+    background: #FFC72C;
+    color: #252525;
+}
+
+.pa-btn.secondary:hover:not(:disabled) {
+    background: #E5AE13;
+    color: #252525;
 }
 
 .pa-btn:disabled {
@@ -857,10 +869,17 @@ $roleLabel = ucwords(
     padding: 10px 12px;
     border: 1px solid var(--pa-border);
     border-radius: 9px;
-    background: white;
+    background: #FFFFFF;
+    color: #252525;
     font: inherit;
     font-size: 13px;
     width: min(340px, 100%);
+}
+
+.pa-select:focus {
+    outline: 2px solid #FFC72C;
+    outline-offset: 2px;
+    border-color: #DA291C;
 }
 
 .pa-stats {
@@ -872,7 +891,7 @@ $roleLabel = ucwords(
 
 .pa-stat {
     padding: 19px;
-    background: white;
+    background: #FFFFFF;
     border: 1px solid var(--pa-border);
     border-radius: 12px;
 }
@@ -881,7 +900,7 @@ $roleLabel = ucwords(
     display: block;
     margin-top: 7px;
     font-size: 25px;
-    color: #486d50;
+    color: #DA291C;
     overflow-wrap: anywhere;
 }
 
@@ -889,20 +908,20 @@ $roleLabel = ucwords(
     display: inline-block;
     padding: 6px 11px;
     border-radius: 25px;
-    background: #f6eddc;
-    color: #795c32;
+    background: #FFF3D0;
+    color: #755000;
     font-size: 12px;
     font-weight: 700;
 }
 
 .pa-badge.success {
-    background: #e4f1e6;
-    color: #326442;
+    background: #FCE8E6;
+    color: #B51F16;
 }
 
 .pa-badge.error {
-    background: #fbe9e9;
-    color: #953e3e;
+    background: #FCE8E6;
+    color: #B51F16;
 }
 
 .pa-review {
@@ -922,8 +941,8 @@ $roleLabel = ucwords(
     height: 44px;
     flex-shrink: 0;
     border-radius: 12px;
-    background: #e5efe6;
-    color: #4c7053;
+    background: #FFF0C2;
+    color: #B51F16;
     font-size: 22px;
     font-weight: 700;
 }
@@ -937,6 +956,7 @@ $roleLabel = ucwords(
     display: block;
     font-size: 14px;
     margin-bottom: 4px;
+    color: #252525;
 }
 
 .pa-review-content small {
@@ -948,12 +968,16 @@ $roleLabel = ucwords(
 .pa-notice {
     padding: 13px 15px;
     margin-bottom: 16px;
-    border: 1px solid #e9e0cb;
-    background: #fbf8ef;
+    border: 1px solid #F0D98F;
+    background: #FFF9E8;
     border-radius: 10px;
     font-size: 13px;
-    color: #705b37;
+    color: #70551A;
     line-height: 1.6;
+}
+
+.pa-notice strong {
+    color: #252525;
 }
 
 .pa-flash {
@@ -964,13 +988,15 @@ $roleLabel = ucwords(
 }
 
 .pa-flash.success {
-    background: #e4f1e6;
-    color: #30653b;
+    background: #FCE8E6;
+    border: 1px solid #F3C2BD;
+    color: #A51D14;
 }
 
 .pa-flash.error {
-    background: #fbe9e9;
-    color: #933e3e;
+    background: #FCE8E6;
+    border: 1px solid #F3C2BD;
+    color: #A51D14;
 }
 
 .pa-table-wrap {
@@ -987,15 +1013,23 @@ $roleLabel = ucwords(
 .pa-table td {
     padding: 12px 10px;
     text-align: left;
-    border-bottom: 1px solid #edf1ed;
+    border-bottom: 1px solid #EEEEEE;
     font-size: 13px;
 }
 
 .pa-table th {
-    background: #f8faf8;
-    color: #68786b;
+    background: #FFF4D6;
+    color: #252525;
     font-size: 12px;
     font-weight: 700;
+}
+
+.pa-table tbody tr:hover {
+    background: #FFFBF0;
+}
+
+.pa-table td {
+    color: #333333;
 }
 
 .pa-table td:last-child,
@@ -1010,12 +1044,13 @@ $roleLabel = ucwords(
 }
 
 .pa-link {
-    color: #486d50;
+    color: #DA291C;
     text-decoration: none;
     font-weight: 650;
 }
 
 .pa-link:hover {
+    color: #B51F16;
     text-decoration: underline;
 }
 
@@ -1023,20 +1058,21 @@ $roleLabel = ucwords(
     width: min(460px, 94vw);
     max-height: 90vh;
     overflow: auto;
-    border: 1px solid var(--pa-border);
+    border: 1px solid #F0D98F;
     border-radius: 16px;
     padding: 25px;
-    background: #fff;
-    color: #25362a;
+    background: #FFFFFF;
+    color: #252525;
 }
 
 .pa-dialog::backdrop {
-    background: rgba(15, 29, 18, .55);
+    background: rgba(37, 37, 37, .60);
 }
 
 .pa-dialog h2 {
     margin: 0 0 9px;
     font-size: 19px;
+    color: #252525;
 }
 
 .pa-dialog-actions {

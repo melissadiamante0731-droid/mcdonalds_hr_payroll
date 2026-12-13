@@ -754,7 +754,7 @@ foreach ($checks as $check) {
 
 <style>
 .sc-page {
-    color: #2c3c30;
+    color: #252525;
 }
 
 .sc-page * {
@@ -773,11 +773,12 @@ foreach ($checks as $check) {
 .sc-head h1 {
     font-size: 27px;
     margin: 0 0 5px;
+    color: #252525;
 }
 
 .sc-muted {
     font-size: 13px;
-    color: #748176;
+    color: #777777;
     line-height: 1.55;
 }
 
@@ -790,8 +791,8 @@ foreach ($checks as $check) {
 }
 
 .sc-box {
-    background: #ffffff;
-    border: 1px solid #e0e8e1;
+    background: #FFFFFF;
+    border: 1px solid #E5E5E5;
     border-radius: 13px;
     padding: 18px;
     margin-bottom: 16px;
@@ -800,37 +801,54 @@ foreach ($checks as $check) {
 .sc-box h2 {
     font-size: 17px;
     margin: 0 0 12px;
+    color: #252525;
 }
 
 .sc-stat strong {
     display: block;
     font-size: 26px;
     margin-top: 5px;
-    color: #52765a;
+    color: #DA291C;
 }
 
 .sc-btn {
     display: inline-flex;
-    background: #64866b;
-    color: white;
-    border: 0;
+    align-items: center;
+    justify-content: center;
+    background: #DA291C;
+    color: #FFFFFF;
+    border: 1px solid #DA291C;
     border-radius: 9px;
     padding: 10px 15px;
     text-decoration: none;
     font-size: 13px;
     font-weight: 700;
     cursor: pointer;
+    transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.sc-btn:hover {
+    background: #B51F16;
+    border-color: #B51F16;
+    color: #FFFFFF;
 }
 
 .sc-btn.alt {
-    background: #eaf1eb;
-    color: #456c4d;
+    background: #FFC72C;
+    color: #252525;
+    border-color: #FFC72C;
+}
+
+.sc-btn.alt:hover {
+    background: #E5AE13;
+    border-color: #E5AE13;
+    color: #252525;
 }
 
 .sc-note {
-    background: #fff7e9;
-    border: 1px solid #f0e0c8;
-    color: #775d33;
+    background: #FFF8E6;
+    border: 1px solid #F0D98F;
+    color: #70551A;
     border-radius: 10px;
     padding: 13px 15px;
     font-size: 13px;
@@ -851,20 +869,20 @@ foreach ($checks as $check) {
 .sc-table th,
 .sc-table td {
     padding: 11px 10px;
-    border-bottom: 1px solid #ebf0ec;
+    border-bottom: 1px solid #EEEEEE;
     text-align: left;
     vertical-align: top;
     font-size: 12.5px;
 }
 
 .sc-table th {
-    background: #f7faf7;
-    color: #637766;
+    background: #FFF4D6;
+    color: #252525;
     font-size: 12px;
 }
 
 .sc-table td:last-child {
-    color: #65746a;
+    color: #666666;
 }
 
 .sc-pill {
@@ -873,23 +891,23 @@ foreach ($checks as $check) {
     font-size: 11px;
     font-weight: 750;
     padding: 4px 9px;
-    background: #e6f1e7;
-    color: #326b3d;
+    background: #FFF0ED;
+    color: #B51F16;
 }
 
 .sc-pill.WARN {
-    background: #fff0dd;
-    color: #8b6131;
+    background: #FFF4D6;
+    color: #805A00;
 }
 
 .sc-pill.FAIL {
-    background: #fae7e7;
-    color: #a13e3e;
+    background: #FAE7E7;
+    color: #A32626;
 }
 
 .sc-pill.INFO {
-    background: #e8edf5;
-    color: #4b648a;
+    background: #EEEEEE;
+    color: #555555;
 }
 
 .sc-manual {
@@ -897,6 +915,7 @@ foreach ($checks as $check) {
     padding-left: 22px;
     font-size: 13px;
     line-height: 1.9;
+    color: #333333;
 }
 
 .sc-manual li {
@@ -906,12 +925,18 @@ foreach ($checks as $check) {
 .sc-dlg {
     width: min(420px, 94vw);
     padding: 23px;
-    border: 1px solid #dce7de;
+    border: 1px solid #FFC72C;
     border-radius: 15px;
+    color: #252525;
+    background: #FFFFFF;
+}
+
+.sc-dlg h3 {
+    color: #252525;
 }
 
 .sc-dlg::backdrop {
-    background: rgba(20, 34, 23, 0.55);
+    background: rgba(37, 37, 37, 0.60);
 }
 
 @media (max-width: 750px) {

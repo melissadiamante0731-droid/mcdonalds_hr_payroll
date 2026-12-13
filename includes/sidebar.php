@@ -146,8 +146,8 @@ $navIsActive = static function (
         </div>
 
         <div class="sidebar-brand-text">
-            <strong>McDonald's</strong>
-            <span>HR &amp; Payroll</span>
+            <strong style="font-family: Arial, Helvetica, sans-serif !important;">McDonald's</strong>
+            <span style="font-family: Arial, Helvetica, sans-serif !important;">HR &amp; Payroll</span>
         </div>
 
     </div>
