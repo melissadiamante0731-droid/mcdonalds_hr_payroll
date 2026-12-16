@@ -380,7 +380,7 @@ function payCalculate(PDO $pdo, array $entries, string $startDate, string $endDa
                 (int) floor(($out - max($end, $in)) / 60)
             );
 
-            $requestedOT = max(0, min(240, (int) $e['requested_minutes']));
+            $requestedOT = max(0, (int) $e['requested_minutes']);
 
             $grouped[$id]['ot'] += min($actualOT, $requestedOT);
         }
@@ -1291,33 +1291,7 @@ body,
 }
 
 .pay-cards .dashboard-card {
-    border: 1px solid var(--pay-border);
     border-top: 4px solid var(--pay-yellow);
-    border-radius: 10px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, .035);
-}
-
-/* ACTIONS + FINANCIAL TOTALS CONTAINER */
-.pay-financial-panel {
-    border: 1px solid var(--pay-border);
-    border-radius: 14px;
-    background: var(--pay-white);
-    padding: 18px;
-    margin: 18px 0 28px;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, .035);
-}
-
-.pay-financial-panel .pay-actions {
-    margin: 0 0 16px;
-}
-
-.pay-financial-panel .pay-cards {
-    margin: 0;
-}
-
-.pay-financial-panel + .pay-table-scroll,
-.pay-financial-panel + p.pay-muted {
-    margin-top: 0;
 }
 
 .pay-cards strong {
@@ -1700,105 +1674,6 @@ body,
     }
 }
 
-/* ==========================================
-   PAYROLL CONTAINER SPACING
-========================================== */
-.dashboard-main .pay-section {
-    padding: 22px 24px !important;
-    margin-bottom: 22px;
-    box-sizing: border-box;
-}
-
-.dashboard-main .pay-cards > .dashboard-card {
-    padding: 19px 21px !important;
-    box-sizing: border-box;
-    min-width: 0;
-}
-
-.dashboard-main .pay-table th,
-.dashboard-main .pay-table td {
-    padding: 14px 16px;
-}
-
-.dashboard-main .pay-note {
-    padding: 16px 19px;
-    margin-bottom: 20px;
-    line-height: 1.7;
-    box-sizing: border-box;
-}
-
-.dashboard-main .pay-actions {
-    gap: 14px;
-    margin: 17px 0;
-}
-
-.pay-financial-panel {
-    padding: 22px 24px;
-}
-
-@media (max-width: 720px) {
-    .dashboard-main .pay-section {
-        padding: 17px 15px !important;
-    }
-
-    .dashboard-main .pay-cards > .dashboard-card {
-        padding: 17px !important;
-    }
-
-    .dashboard-main .pay-table th,
-    .dashboard-main .pay-table td {
-        padding: 12px;
-    }
-
-    .dashboard-main .pay-note {
-        padding: 14px;
-    }
-
-    .pay-financial-panel {
-        padding: 16px;
-    }
-}
-
-
-/* ==========================================
-   PAYROLL PERIOD TABLE SIZE
-   Keep summary cards using their normal theme colors.
-========================================== */
-.dashboard-main .pay-periods-section .pay-table {
-    min-width: 960px;
-    font-size: 15px;
-}
-
-.dashboard-main .pay-periods-section .pay-table th {
-    padding: 15px 18px;
-    font-size: 14px;
-    line-height: 1.5;
-    white-space: nowrap;
-}
-
-.dashboard-main .pay-periods-section .pay-table td {
-    padding: 16px 18px;
-    font-size: 15px;
-    line-height: 1.55;
-    vertical-align: middle;
-}
-
-.dashboard-main .pay-periods-section .pay-table td strong,
-.dashboard-main .pay-periods-section .pay-table a {
-    font-size: 15px;
-}
-
-@media (max-width: 720px) {
-    .dashboard-main .pay-periods-section .pay-table th {
-        padding: 13px 15px;
-    }
-
-    .dashboard-main .pay-periods-section .pay-table td {
-        padding: 14px 15px;
-        font-size: 14px;
-    }
-}
-
 </style>
 </head>
 
@@ -1918,7 +1793,7 @@ body,
         </div>
 
         <!-- PAYROLL PERIODS -->
-        <section class="dashboard-card pay-section pay-periods-section">
+        <section class="dashboard-card pay-section">
 
             <h2>Payroll Periods</h2>
 
@@ -1988,20 +1863,18 @@ body,
                     <?= escape($selected['end_date']) ?>
                 </p>
 
-                <div class="pay-financial-panel">
+                <?php if ($selected['status'] === 'Draft'): ?>
+                    <div class="pay-actions">
+                        <button class="pay-button" type="button" id="showDraftConfirm">
+                            Generate / Recalculate Draft
+                        </button>
 
-                    <?php if ($selected['status'] === 'Draft'): ?>
-                        <div class="pay-actions">
-                            <button class="pay-button" type="button" id="showDraftConfirm">
-                                Generate / Recalculate Draft
-                            </button>
+                        <a href="pay_settings.php">Manage Salary Settings</a>
+                    </div>
+                <?php endif; ?>
 
-                            <a href="pay_settings.php">Manage Salary Settings</a>
-                        </div>
-                    <?php endif; ?>
-
-                    <!-- FINANCIAL SUMMARY -->
-                    <div class="pay-cards">
+                <!-- FINANCIAL SUMMARY -->
+                <div class="pay-cards">
 
                     <div class="dashboard-card">
                         <span class="pay-muted">Total Allowances</span>
@@ -2016,8 +1889,6 @@ body,
                     <div class="dashboard-card">
                         <span class="pay-muted">Preliminary Net Pay</span>
                         <strong><?= payPeso($selected['net_total']) ?></strong>
-                    </div>
-
                     </div>
 
                 </div>

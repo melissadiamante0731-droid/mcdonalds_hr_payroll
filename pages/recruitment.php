@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/notifications.php';
 
 date_default_timezone_set('Asia/Manila');
 
@@ -50,8 +51,7 @@ function recAudit(
     $stmt = $pdo->prepare("
         INSERT INTO audit_logs
             (actor_user_id, target_user_id, action, details)
-        VALUES
-            (?, ?, ?, ?)
+        VALUES (?, ?, ?, ?)
     ");
 
     $stmt->execute([
@@ -174,6 +174,11 @@ function recCreateEmployee(
             );
         }
 
+        /*
+         * EXISTING EMPLOYEE:
+         * Update employee information only.
+         * DO NOT CHANGE employment_status.
+         */
         $updateEmployee = $pdo->prepare("
             UPDATE employees
             SET
@@ -182,7 +187,6 @@ function recCreateEmployee(
                 email = ?,
                 department_id = ?,
                 position_id = ?,
-                employment_status = 'Active',
                 deleted_at = NULL
             WHERE id = ?
         ");
@@ -231,6 +235,10 @@ function recCreateEmployee(
             STR_PAD_LEFT
         );
 
+        /*
+         * NEW EMPLOYEE ONLY:
+         * Automatically assign Probationary status.
+         */
         $insertEmployee = $pdo->prepare("
             INSERT INTO employees (
                 employee_code,
@@ -246,7 +254,7 @@ function recCreateEmployee(
                 created_by
             ) VALUES (
                 ?, ?, ?, ?, NULL, ?, ?, CURDATE(),
-                'Full-time', 'Active', ?
+                'Full-time', 'Probationary', ?
             )
         ");
 
@@ -318,8 +326,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('Application not found.');
             }
 
+            $oldStatus = (string)$application['application_status'];
+
             if (
-                $application['application_status'] === 'hired'
+                $oldStatus === 'hired'
                 && $newStatus !== 'hired'
             ) {
                 throw new RuntimeException(
@@ -363,11 +373,64 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $details
             );
 
+            if ($oldStatus !== $newStatus) {
+                $statusLabels = [
+                    'submitted' => 'Submitted',
+                    'under_review' => 'Under Review',
+                    'for_interview' => 'For Interview',
+                    'hired' => 'Hired',
+                    'rejected' => 'Rejected'
+                ];
+
+                $statusLabel = $statusLabels[$newStatus] ?? ucwords(
+                    str_replace('_', ' ', $newStatus)
+                );
+
+                $notificationTitle = 'Application Status Updated';
+
+                $notificationMessage = 'Your application status has been updated to '
+                    . $statusLabel . '.';
+
+                if ($newStatus === 'hired') {
+                    $notificationTitle = 'Congratulations! You Have Been Hired';
+
+                    $notificationMessage = 'Congratulations! Your application has been approved. '
+                        . 'You are now hired as an employee. Your employee code is '
+                        . $employeeCode . '. Your initial employment status is Probationary.';
+                } elseif ($newStatus === 'for_interview') {
+                    $notificationTitle = 'Interview Update';
+
+                    $notificationMessage = 'Your application is now marked For Interview. '
+                        . 'Please wait for further instructions from HR.';
+                } elseif ($newStatus === 'under_review') {
+                    $notificationTitle = 'Application Under Review';
+
+                    $notificationMessage = 'Your application is currently being reviewed by HR.';
+                } elseif ($newStatus === 'rejected') {
+                    $notificationTitle = 'Application Update';
+
+                    $notificationMessage = 'Thank you for your interest. Unfortunately, '
+                        . 'your application was not selected.';
+                }
+
+                notification_create(
+                    $pdo,
+                    (int)$application['user_id'],
+                    $notificationTitle,
+                    $notificationMessage,
+                    'recruitment',
+                    '/mcdonalds_hr_payroll/pages/recruitment.php',
+                    'job_application',
+                    $applicationId
+                );
+            }
+
             $pdo->commit();
 
             recFlash(
                 $newStatus === 'hired'
                     ? 'Applicant successfully hired. Employee code: ' . $employeeCode
+                        . '. Employment status: Probationary.'
                     : 'Application status successfully updated.'
             );
 
@@ -1321,6 +1384,122 @@ $pageTitle = 'Recruitment Management';
             margin: 0;
         }
 
+        .re-status-modal {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 10010;
+            align-items: center;
+            justify-content: center;
+            padding: 18px;
+            background: rgba(20, 25, 21, .62);
+            backdrop-filter: blur(3px);
+        }
+
+        .re-status-modal.show {
+            display: flex;
+        }
+
+        .re-status-box {
+            width: 100%;
+            max-width: 490px;
+            background: #fff;
+            border: 1px solid #e1e7e0;
+            border-radius: 16px;
+            padding: 25px;
+            box-shadow: 0 20px 65px rgba(0, 0, 0, .25);
+            animation: reModalIn .2s ease;
+        }
+
+        .re-status-heading {
+            display: flex;
+            align-items: flex-start;
+            gap: 13px;
+            margin-bottom: 20px;
+        }
+
+        .re-status-icon {
+            width: 43px;
+            height: 43px;
+            flex: 0 0 43px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 12px;
+            background: #fff0ee;
+            color: #da291c;
+            font-size: 21px;
+            font-weight: 900;
+        }
+
+        .re-status-heading h3 {
+            margin: 0 0 5px;
+            font-size: 19px;
+            font-weight: 800;
+            color: #27302a;
+        }
+
+        .re-status-heading p {
+            margin: 0;
+            font-size: 13px;
+            color: #7b847d;
+            line-height: 1.5;
+        }
+
+        .re-status-preview {
+            padding: 15px;
+            background: #f7f9f6;
+            border: 1px solid #e4e9e2;
+            border-radius: 10px;
+            margin-bottom: 18px;
+        }
+
+        .re-status-preview small {
+            display: block;
+            color: #7b847d;
+            font-size: 11px;
+            margin-bottom: 5px;
+        }
+
+        .re-status-preview strong {
+            display: block;
+            color: #27302a;
+            font-size: 15px;
+            overflow-wrap: anywhere;
+        }
+
+        .re-status-warning {
+            display: none;
+            padding: 13px 14px;
+            margin-top: 14px;
+            border: 1px solid #f0d59b;
+            border-radius: 9px;
+            background: #fff8e8;
+            color: #805b12;
+            font-size: 12px;
+            line-height: 1.6;
+        }
+
+        .re-status-warning.show {
+            display: block;
+        }
+
+        .re-status-warning strong {
+            display: block;
+            margin-bottom: 4px;
+        }
+
+        .re-status-actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 9px;
+            margin-top: 22px;
+        }
+
+        .re-status-actions button {
+            min-width: 115px;
+        }
+
         @media (max-width: 1000px) {
             .recruitment-stats {
                 grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1357,9 +1536,20 @@ $pageTitle = 'Recruitment Management';
             .re-applicant-opening .re-btn {
                 width: 100%;
             }
+
+            .re-status-box {
+                padding: 20px;
+            }
+
+            .re-status-actions {
+                flex-direction: column-reverse;
+            }
+
+            .re-status-actions button {
+                width: 100%;
+            }
         }
 
-        /* Recruitment page layout correction */
         body.dashboard-page {
             margin: 0;
             padding: 0;
@@ -1663,14 +1853,24 @@ $pageTitle = 'Recruitment Management';
 
                                         <td>
                                             <?php if (!$archived && $status !== 'hired'): ?>
-                                                <form method="POST" class="re-actions">
+                                                <form
+                                                    method="POST"
+                                                    class="re-actions"
+                                                    onsubmit="return openStatusModal(event, this)"
+                                                >
                                                     <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
                                                     <input type="hidden" name="action" value="update_status">
                                                     <input type="hidden" name="application_id" value="<?= (int)$application['id'] ?>">
 
-                                                    <select
+                                                    <input
+                                                        type="hidden"
                                                         name="application_status"
-                                                        class="re-select"
+                                                        value="<?= escape($status) ?>"
+                                                        class="re-status-hidden-value"
+                                                    >
+
+                                                    <select
+                                                        class="re-select re-status-select"
                                                         style="min-width:145px"
                                                         required
                                                     >
@@ -1687,7 +1887,6 @@ $pageTitle = 'Recruitment Management';
                                                     <button
                                                         type="submit"
                                                         class="re-btn re-btn-dark"
-                                                        onclick="return confirmStatusChange(this)"
                                                     >
                                                         Save
                                                     </button>
@@ -1896,9 +2095,67 @@ $pageTitle = 'Recruitment Management';
 
         </div>
     </div>
+
+    <div
+        class="re-status-modal"
+        id="applicantStatusModal"
+        aria-hidden="true"
+    >
+        <div class="re-status-box" role="dialog" aria-modal="true" aria-labelledby="statusModalTitle">
+
+            <div class="re-status-heading">
+                <div class="re-status-icon">!</div>
+
+                <div>
+                    <h3 id="statusModalTitle">Confirm Status Update</h3>
+                    <p>Please review the applicant and the new status before continuing.</p>
+                </div>
+            </div>
+
+            <div class="re-status-preview">
+                <small>Applicant</small>
+                <strong id="statusApplicantName">Applicant Name</strong>
+
+                <div style="height:12px"></div>
+
+                <small>New Application Status</small>
+                <strong id="statusNewValue">Submitted</strong>
+            </div>
+
+            <div class="re-status-warning" id="statusHiringWarning">
+                <strong>Important: Hiring Confirmation</strong>
+                You are about to hire this applicant. The system will create or update
+                an Employee record, assign an Employee Code, and change the account
+                role from Applicant to Employee. The initial employment status will be
+                Probationary.
+            </div>
+
+            <div class="re-status-actions">
+                <button
+                    type="button"
+                    class="re-btn re-btn-secondary"
+                    onclick="closeStatusModal()"
+                >
+                    Cancel
+                </button>
+
+                <button
+                    type="button"
+                    class="re-btn re-btn-primary"
+                    id="confirmStatusButton"
+                    onclick="confirmStatusUpdate()"
+                >
+                    Confirm Update
+                </button>
+            </div>
+
+        </div>
+    </div>
 <?php endif; ?>
 
 <script>
+let pendingStatusForm = null;
+
 function openRecruitmentModal(id) {
     const modal = document.getElementById(id);
 
@@ -1939,29 +2196,97 @@ function filterRecruitmentTable(input, tableId) {
     });
 }
 
-function confirmStatusChange(button) {
-    const form = button.closest('form');
-    const select = form.querySelector('select[name="application_status"]');
+function openStatusModal(event, form) {
+    event.preventDefault();
 
-    if (!select) {
+    const select = form.querySelector('.re-status-select');
+    const hiddenStatus = form.querySelector('.re-status-hidden-value');
+
+    if (!select || !hiddenStatus) {
         return false;
     }
 
     const selectedStatus = select.value;
+    const currentStatus = hiddenStatus.value;
 
-    if (selectedStatus === 'hired') {
-        return confirm(
-            'Confirm hiring this applicant?\n\n' +
-            'This will create an employee record, assign an employee code, ' +
-            'and change the account role from Applicant to Employee.'
-        );
+    if (selectedStatus === currentStatus) {
+        return false;
     }
 
-    return confirm(
-        'Update this application status to "' +
-        selectedStatus.replaceAll('_', ' ') +
-        '"?'
-    );
+    pendingStatusForm = form;
+
+    const row = form.closest('tr');
+    const applicantNameElement = row
+        ? row.querySelector('td:first-child strong')
+        : null;
+
+    const applicantName = applicantNameElement
+        ? applicantNameElement.textContent.trim()
+        : 'Applicant';
+
+    const statusLabel = selectedStatus
+        .replaceAll('_', ' ')
+        .replace(/\b\w/g, function(letter) {
+            return letter.toUpperCase();
+        });
+
+    document.getElementById('statusApplicantName').textContent = applicantName;
+    document.getElementById('statusNewValue').textContent = statusLabel;
+
+    const warning = document.getElementById('statusHiringWarning');
+    const confirmButton = document.getElementById('confirmStatusButton');
+
+    if (selectedStatus === 'hired') {
+        warning.classList.add('show');
+        confirmButton.textContent = 'Confirm Hiring';
+    } else {
+        warning.classList.remove('show');
+        confirmButton.textContent = 'Confirm Update';
+    }
+
+    const modal = document.getElementById('applicantStatusModal');
+
+    modal.classList.add('show');
+    modal.setAttribute('aria-hidden', 'false');
+
+    return false;
+}
+
+function closeStatusModal() {
+    const modal = document.getElementById('applicantStatusModal');
+
+    if (modal) {
+        modal.classList.remove('show');
+        modal.setAttribute('aria-hidden', 'true');
+    }
+
+    pendingStatusForm = null;
+}
+
+function confirmStatusUpdate() {
+    if (!pendingStatusForm) {
+        closeStatusModal();
+        return;
+    }
+
+    const form = pendingStatusForm;
+    const select = form.querySelector('.re-status-select');
+    const hiddenStatus = form.querySelector('.re-status-hidden-value');
+
+    if (!select || !hiddenStatus) {
+        closeStatusModal();
+        return;
+    }
+
+    hiddenStatus.value = select.value;
+
+    const confirmButton = document.getElementById('confirmStatusButton');
+    confirmButton.disabled = true;
+    confirmButton.textContent = 'Processing...';
+
+    pendingStatusForm = null;
+
+    form.submit();
 }
 
 document.addEventListener('DOMContentLoaded', function() {
@@ -1973,6 +2298,23 @@ document.addEventListener('DOMContentLoaded', function() {
             sidebar.classList.toggle('active');
         });
     }
+
+    const statusModal = document.getElementById('applicantStatusModal');
+
+    if (statusModal) {
+        statusModal.addEventListener('click', function(event) {
+            if (event.target === statusModal) {
+                closeStatusModal();
+            }
+        });
+    }
+
+    document.addEventListener('keydown', function(event) {
+        if (event.key === 'Escape') {
+            closeStatusModal();
+            closeRecruitmentModal('openingModal');
+        }
+    });
 });
 </script>
 

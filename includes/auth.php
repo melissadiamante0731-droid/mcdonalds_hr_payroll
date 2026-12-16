@@ -19,7 +19,7 @@ if (session_status() === PHP_SESSION_NONE) {
 
 function escape($value): string
 {
-    return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+    return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 }
 
 function csrf_token(): string
@@ -35,9 +35,15 @@ function valid_csrf(): bool
 {
     return hash_equals(
         csrf_token(),
-        (string)($_POST['csrf_token'] ?? '')
+        (string) ($_POST['csrf_token'] ?? '')
     );
 }
+
+/*
+|--------------------------------------------------------------------------
+| MFA DATABASE TABLE
+|--------------------------------------------------------------------------
+*/
 
 function mfa_ensure_table(): void
 {
@@ -66,6 +72,12 @@ function mfa_ensure_table(): void
 
     $ready = true;
 }
+
+/*
+|--------------------------------------------------------------------------
+| BASE32 FUNCTIONS
+|--------------------------------------------------------------------------
+*/
 
 function mfa_base32_encode(string $data): string
 {
@@ -135,6 +147,12 @@ function mfa_generate_secret(): string
     return mfa_base32_encode(random_bytes(20));
 }
 
+/*
+|--------------------------------------------------------------------------
+| TOTP FUNCTIONS
+|--------------------------------------------------------------------------
+*/
+
 function mfa_totp_code(
     string $secret,
     ?int $timestamp = null
@@ -145,7 +163,7 @@ function mfa_totp_code(
         return '';
     }
 
-    $counter = (int)floor(($timestamp ?? time()) / 30);
+    $counter = (int) floor(($timestamp ?? time()) / 30);
 
     $high = intdiv($counter, 0x100000000);
     $low = $counter % 0x100000000;
@@ -163,7 +181,7 @@ function mfa_totp_code(
         | (ord($hash[$offset + 3]) & 0xff);
 
     return str_pad(
-        (string)($binary % 1000000),
+        (string) ($binary % 1000000),
         6,
         '0',
         STR_PAD_LEFT
@@ -186,13 +204,22 @@ function mfa_verify_code(string $secret, string $code): bool
             $now + ($window * 30)
         );
 
-        if ($expected !== '' && hash_equals($expected, $code)) {
+        if (
+            $expected !== ''
+            && hash_equals($expected, $code)
+        ) {
             return true;
         }
     }
 
     return false;
 }
+
+/*
+|--------------------------------------------------------------------------
+| MFA RECORD
+|--------------------------------------------------------------------------
+*/
 
 function mfa_get_record(int $userId): ?array
 {
@@ -248,6 +275,12 @@ function mfa_clear_failures(int $userId): void
     $stmt->execute([$userId]);
 }
 
+/*
+|--------------------------------------------------------------------------
+| MFA SESSION STATUS
+|--------------------------------------------------------------------------
+*/
+
 function mfa_is_verified(): bool
 {
     return !empty($_SESSION['user_id'])
@@ -255,9 +288,12 @@ function mfa_is_verified(): bool
         && !empty($_SESSION['mfa_verified_at']);
 }
 
-/**
- * Requires a fresh Gmail OTP verification before a sensitive action.
- */
+/*
+|--------------------------------------------------------------------------
+| SENSITIVE ACTION STEP-UP VERIFICATION
+|--------------------------------------------------------------------------
+*/
+
 function mfa_require_step_up(): void
 {
     if (!mfa_is_verified()) {
@@ -265,10 +301,10 @@ function mfa_require_step_up(): void
         exit('MFA verification required.');
     }
 
-    $verifiedAt = (int)($_SESSION['mfa_verified_at'] ?? 0);
+    $verifiedAt = (int) ($_SESSION['mfa_verified_at'] ?? 0);
 
     if ($verifiedAt <= 0 || (time() - $verifiedAt) > 300) {
-        $userId = (int)($_SESSION['user_id'] ?? 0);
+        $userId = (int) ($_SESSION['user_id'] ?? 0);
 
         if ($userId <= 0) {
             header('Location: /mcdonalds_hr_payroll/index.php');
@@ -278,15 +314,18 @@ function mfa_require_step_up(): void
         $_SESSION['mfa_pending_user_id'] = $userId;
         $_SESSION['mfa_step_up_required'] = true;
 
-        $returnTo = (string)($_SERVER['REQUEST_URI'] ?? '');
+        $returnTo = (string) ($_SERVER['REQUEST_URI'] ?? '');
 
         if (
             $returnTo !== ''
             && str_starts_with($returnTo, '/mcdonalds_hr_payroll/')
             && !str_contains($returnTo, "\r")
             && !str_contains($returnTo, "\n")
+            && !str_contains($returnTo, '://')
         ) {
             $_SESSION['mfa_step_up_return'] = $returnTo;
+        } else {
+            unset($_SESSION['mfa_step_up_return']);
         }
 
         header('Location: /mcdonalds_hr_payroll/mfa.php?step_up=1');
@@ -294,8 +333,40 @@ function mfa_require_step_up(): void
     }
 }
 
+/*
+|--------------------------------------------------------------------------
+| COMPLETE MFA LOGIN
+|--------------------------------------------------------------------------
+*/
+
 function mfa_complete_login(int $userId): void
 {
+    global $pdo;
+
+    $stmt = $pdo->prepare("
+        SELECT
+            u.id,
+            r.role_name
+        FROM users u
+        INNER JOIN roles r
+            ON r.id = u.role_id
+        WHERE u.id = ?
+          AND u.is_active = 1
+        LIMIT 1
+    ");
+
+    $stmt->execute([$userId]);
+
+    $account = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$account) {
+        throw new RuntimeException('Account is inactive or unavailable.');
+    }
+
+    if ((string) $account['role_name'] === 'applicant') {
+        throw new RuntimeException('Applicants do not use staff MFA verification.');
+    }
+
     session_regenerate_id(true);
 
     $_SESSION['user_id'] = $userId;
@@ -311,23 +382,26 @@ function mfa_complete_login(int $userId): void
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
 
+/*
+|--------------------------------------------------------------------------
+| CURRENT USER
+|--------------------------------------------------------------------------
+| Applicant:
+|   Direct access without MFA.
+|
+| All other active roles:
+|   MFA verification is mandatory.
+|--------------------------------------------------------------------------
+*/
+
 function current_user(): ?array
 {
     global $pdo;
 
-    $id = (int)($_SESSION['user_id'] ?? 0);
+    $id = (int) ($_SESSION['user_id'] ?? 0);
 
     if ($id <= 0) {
         return null;
-    }
-
-    if (empty($_SESSION['mfa_verified'])) {
-        $_SESSION['mfa_pending_user_id'] = $id;
-
-        unset($_SESSION['user_id']);
-
-        header('Location: /mcdonalds_hr_payroll/mfa.php');
-        exit;
     }
 
     $stmt = $pdo->prepare("
@@ -358,6 +432,7 @@ function current_user(): ?array
             $_SESSION['user_id'],
             $_SESSION['mfa_verified'],
             $_SESSION['mfa_verified_at'],
+            $_SESSION['mfa_pending_user_id'],
             $_SESSION['mfa_step_up_required'],
             $_SESSION['mfa_step_up_return']
         );
@@ -365,8 +440,58 @@ function current_user(): ?array
         return null;
     }
 
+    $role = (string) ($user['role_name'] ?? '');
+
+    /*
+    |--------------------------------------------------------------------------
+    | APPLICANT EXCEPTION
+    |--------------------------------------------------------------------------
+    */
+
+    if ($role === 'applicant') {
+        unset(
+            $_SESSION['mfa_verified'],
+            $_SESSION['mfa_verified_at'],
+            $_SESSION['mfa_pending_user_id'],
+            $_SESSION['mfa_step_up_required'],
+            $_SESSION['mfa_step_up_return']
+        );
+
+        return $user;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | ALL OTHER ROLES REQUIRE MFA
+    |--------------------------------------------------------------------------
+    */
+
+    $verified = !empty($_SESSION['mfa_verified'])
+        && !empty($_SESSION['mfa_verified_at']);
+
+    if (!$verified) {
+        $_SESSION['mfa_pending_user_id'] = $id;
+
+        unset(
+            $_SESSION['user_id'],
+            $_SESSION['mfa_verified'],
+            $_SESSION['mfa_verified_at'],
+            $_SESSION['mfa_step_up_required'],
+            $_SESSION['mfa_step_up_return']
+        );
+
+        header('Location: /mcdonalds_hr_payroll/mfa.php');
+        exit;
+    }
+
     return $user;
 }
+
+/*
+|--------------------------------------------------------------------------
+| REQUIRE LOGIN
+|--------------------------------------------------------------------------
+*/
 
 function require_login(): array
 {
@@ -385,18 +510,63 @@ function require_login(): array
     return $user;
 }
 
+/*
+|--------------------------------------------------------------------------
+| SIGN IN
+|--------------------------------------------------------------------------
+| Applicant:
+|   Set authenticated session immediately.
+|
+| All other roles:
+|   Create pending MFA session only.
+|--------------------------------------------------------------------------
+*/
+
 function sign_in(int $userId): void
 {
+    global $pdo;
+
+    $stmt = $pdo->prepare("
+        SELECT
+            u.id,
+            r.role_name
+        FROM users u
+        INNER JOIN roles r
+            ON r.id = u.role_id
+        WHERE u.id = ?
+          AND u.is_active = 1
+        LIMIT 1
+    ");
+
+    $stmt->execute([$userId]);
+
+    $account = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$account) {
+        throw new RuntimeException('Unable to sign in. Account is inactive or unavailable.');
+    }
+
     session_regenerate_id(true);
 
     unset(
         $_SESSION['user_id'],
         $_SESSION['mfa_verified'],
         $_SESSION['mfa_verified_at'],
+        $_SESSION['mfa_pending_user_id'],
+        $_SESSION['mfa_setup_secret'],
         $_SESSION['mfa_step_up_required'],
         $_SESSION['mfa_step_up_return']
     );
 
-    $_SESSION['mfa_pending_user_id'] = $userId;
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+
+    $role = (string) ($account['role_name'] ?? '');
+
+    if ($role === 'applicant') {
+        $_SESSION['user_id'] = $userId;
+
+        return;
+    }
+
+    $_SESSION['mfa_pending_user_id'] = $userId;
 }

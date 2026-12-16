@@ -1,4 +1,5 @@
 <?php
+declare(strict_types=1);
 
 require_once __DIR__ . '/includes/auth.php';
 
@@ -342,20 +343,29 @@ if (!$pendingUser) {
 |--------------------------------------------------------------------------
 | MFA ELIGIBLE ROLES
 |--------------------------------------------------------------------------
+| All active roles require MFA except applicants.
+|--------------------------------------------------------------------------
 */
 
 $role = (string) ($pendingUser['role_name'] ?? '');
 
-$mfaRequiredRoles = [
-    'administrator',
-    'department_manager',
-    'hr_officer',
-    'payroll_officer'
-];
+if ($role === 'applicant') {
+    unset(
+        $_SESSION['mfa_pending_user_id'],
+        $_SESSION['mfa_step_up_required'],
+        $_SESSION['mfa_step_up_return']
+    );
 
-if (!in_array($role, $mfaRequiredRoles, true)) {
-    http_response_code(403);
-    exit('MFA access denied for this account.');
+    if (!empty($_SESSION['user_id'])) {
+        unset(
+            $_SESSION['user_id'],
+            $_SESSION['mfa_verified'],
+            $_SESSION['mfa_verified_at']
+        );
+    }
+
+    header('Location: index.php');
+    exit;
 }
 
 if (!filter_var((string) $pendingUser['email'], FILTER_VALIDATE_EMAIL)) {

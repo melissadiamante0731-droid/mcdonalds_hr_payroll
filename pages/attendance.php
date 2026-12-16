@@ -8,33 +8,78 @@ date_default_timezone_set('Asia/Manila');
 $user = require_login();
 $role = (string)($user['role_name'] ?? '');
 $userId = (int)($user['id'] ?? 0);
-$departmentId = (int)($user['department_id'] ?? 0);
 
 $isHR = in_array($role, ['administrator', 'hr_officer'], true);
-$isManager = $role === 'department_manager';
 $isEmployee = $role === 'employee';
-$canManageShifts = $isHR || $isManager;
-$showEmployeeColumns = $isHR || $isManager;
 
-if (!$canManageShifts && !$isEmployee) {
+if (!$isHR && !$isEmployee) {
     http_response_code(403);
     exit('403 Forbidden: Attendance access denied.');
 }
 
-function attendanceLog(PDO $pdo, int $actor, ?int $target, string $action, string $details): void {
+function attendanceLog(
+    PDO $pdo,
+    int $actor,
+    ?int $target,
+    string $action,
+    string $details
+): void {
     $stmt = $pdo->prepare(
-        'INSERT INTO audit_logs (actor_user_id, target_user_id, action, details)
-         VALUES (?, ?, ?, ?)'
+        'INSERT INTO audit_logs
+        (actor_user_id, target_user_id, action, details)
+        VALUES (?, ?, ?, ?)'
     );
     $stmt->execute([$actor, $target, $action, $details]);
 }
 
+function notifyOvertimeApprovers(PDO $pdo, int $requestId, int $employeeId, string $date, int $minutes): int {
+    $recipients = $pdo->query(
+        "SELECT u.id
+         FROM users u
+         INNER JOIN roles r ON r.id = u.role_id
+         WHERE r.role_name = 'hr_officer'
+           AND u.is_active = 1
+           AND u.deleted_at IS NULL"
+    )->fetchAll(PDO::FETCH_COLUMN);
+
+    if (!$recipients) {
+        return 0;
+    }
+
+    $stmt = $pdo->prepare(
+        'INSERT INTO notifications
+         (user_id, title, message, type, related_type, related_id, link, is_read)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0)'
+    );
+
+    $title = 'Overtime approval required';
+    $message = 'An employee overtime request for ' . $date . ' (' . $minutes . ' minutes) is waiting for your review.';
+
+    foreach ($recipients as $recipientId) {
+        $stmt->execute([
+            (int)$recipientId,
+            $title,
+            $message,
+            'overtime',
+            'overtime_request',
+            $requestId,
+            'overtime.php'
+        ]);
+    }
+
+    return count($recipients);
+}
+
 function attendanceTime(?string $value): string {
-    return $value ? date('h:i A', strtotime($value)) : '—';
+    return $value
+        ? date('h:i A', strtotime($value))
+        : '—';
 }
 
 function attendanceDate(?string $value): string {
-    return $value ? date('Y-m-d', strtotime($value)) : '—';
+    return $value
+        ? date('Y-m-d', strtotime($value))
+        : '—';
 }
 
 function attendanceStatus(array $shift): string {
@@ -59,7 +104,10 @@ function attendanceStatus(array $shift): string {
     return 'Scheduled';
 }
 
-function attendanceDateTime(string $date, string $time): ?DateTimeImmutable {
+function attendanceDateTime(
+    string $date,
+    string $time
+): ?DateTimeImmutable {
     if ($time === '') {
         return null;
     }
@@ -77,36 +125,6 @@ function attendanceDateTime(string $date, string $time): ?DateTimeImmutable {
     }
 
     return $result;
-}
-
-function attendanceShiftSchedule(string $dateText, string $startText, string $endText): array {
-    $date = DateTimeImmutable::createFromFormat('!Y-m-d', $dateText);
-
-    if (!$date || $date->format('Y-m-d') !== $dateText) {
-        throw new RuntimeException('Select a valid shift date.');
-    }
-
-    if (
-        !preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $startText) ||
-        !preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $endText)
-    ) {
-        throw new RuntimeException('Enter valid shift start and end times.');
-    }
-
-    $start = new DateTimeImmutable($dateText . ' ' . $startText);
-    $end = new DateTimeImmutable($dateText . ' ' . $endText);
-
-    if ($end <= $start) {
-        $end = $end->modify('+1 day');
-    }
-
-    $hours = ($end->getTimestamp() - $start->getTimestamp()) / 3600;
-
-    if ($hours < 1 || $hours > 16) {
-        throw new RuntimeException('Shift must be between 1 and 16 hours.');
-    }
-
-    return [$dateText, $start, $end];
 }
 
 /*
@@ -127,15 +145,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $action = (string)($_POST['action'] ?? '');
         $actor = $userId;
 
-        $now = new DateTimeImmutable('now', new DateTimeZone('Asia/Manila'));
+        $now = new DateTimeImmutable(
+            'now',
+            new DateTimeZone('Asia/Manila')
+        );
+
+        /*
+        |--------------------------------------------------------------------------
+        | ASSIGN SHIFT
+        |--------------------------------------------------------------------------
+        */
 
         if ($action === 'schedule') {
-            if (!$canManageShifts) {
-                throw new RuntimeException('You are not allowed to assign shifts.');
-            }
-
-            if ($isManager && $departmentId <= 0) {
-                throw new RuntimeException('Your account has no assigned department.');
+            if (!$isHR) {
+                throw new RuntimeException('Only HR/Admin can assign shifts.');
             }
 
             $employeeId = filter_var(
@@ -148,19 +171,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $startText = trim((string)($_POST['start_time'] ?? ''));
             $endText = trim((string)($_POST['end_time'] ?? ''));
 
-            [$dateText, $start, $end] = attendanceShiftSchedule($dateText, $startText, $endText);
+            $date = DateTimeImmutable::createFromFormat('!Y-m-d', $dateText);
 
-            if (!$employeeId) {
-                throw new RuntimeException('Select an employee.');
+            if (
+                !$employeeId ||
+                !$date ||
+                $date->format('Y-m-d') !== $dateText
+            ) {
+                throw new RuntimeException('Select an employee and valid date.');
+            }
+
+            if (
+                !preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $startText) ||
+                !preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $endText)
+            ) {
+                throw new RuntimeException('Enter valid shift start and end times.');
+            }
+
+            $start = new DateTimeImmutable($dateText . ' ' . $startText);
+            $end = new DateTimeImmutable($dateText . ' ' . $endText);
+
+            if ($end <= $start) {
+                $end = $end->modify('+1 day');
+            }
+
+            $hours = ($end->getTimestamp() - $start->getTimestamp()) / 3600;
+
+            if ($hours < 1 || $hours > 16) {
+                throw new RuntimeException('Shift must be between 1 and 16 hours.');
             }
 
             $pdo->beginTransaction();
 
             $stmt = $pdo->prepare(
-                "SELECT id, user_id, department_id
+                "SELECT id, user_id
                  FROM employees
-                 WHERE id = ? AND employment_status = 'Active'
-                 LIMIT 1 FOR UPDATE"
+                 WHERE id = ?
+                   AND employment_status = 'Active'
+                 LIMIT 1
+                 FOR UPDATE"
             );
             $stmt->execute([$employeeId]);
             $employee = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -169,14 +218,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('Select an active employee.');
             }
 
-            if ($isManager && (int)$employee['department_id'] !== $departmentId) {
-                throw new RuntimeException('You can only assign shifts to employees in your department.');
+            if ($employee['user_id'] !== null && (int)$employee['user_id'] === $actor) {
+                throw new RuntimeException('You cannot assign a shift to your own employee profile. Ask another authorized user to schedule your shift.');
             }
 
             $stmt = $pdo->prepare(
                 'INSERT INTO employee_shifts
-                 (employee_id, shift_date, starts_at, ends_at, created_by)
-                 VALUES (?, ?, ?, ?, ?)'
+                (employee_id, shift_date, starts_at, ends_at, created_by)
+                VALUES (?, ?, ?, ?, ?)'
             );
 
             $stmt->execute([
@@ -200,110 +249,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $kind = 'success';
             $message = 'Shift assigned successfully.';
 
-        } elseif ($action === 'edit_shift') {
-            if (!$canManageShifts) {
-                throw new RuntimeException('You are not allowed to edit shifts.');
-            }
-
-            if ($isManager && $departmentId <= 0) {
-                throw new RuntimeException('Your account has no assigned department.');
-            }
-
-            $shiftId = filter_var($_POST['shift_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-            $employeeId = filter_var($_POST['employee_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-
-            if (!$shiftId || !$employeeId) {
-                throw new RuntimeException('Select a valid shift and employee.');
-            }
-
-            $dateText = trim((string)($_POST['shift_date'] ?? ''));
-            $startText = trim((string)($_POST['start_time'] ?? ''));
-            $endText = trim((string)($_POST['end_time'] ?? ''));
-
-            [$dateText, $start, $end] = attendanceShiftSchedule($dateText, $startText, $endText);
-
-            $pdo->beginTransaction();
-
-            $stmt = $pdo->prepare(
-                'SELECT s.id, s.employee_id, s.shift_date, s.starts_at, s.ends_at,
-                        e.user_id, e.department_id, a.id AS attendance_id
-                 FROM employee_shifts s
-                 JOIN employees e ON e.id = s.employee_id
-                 LEFT JOIN attendance_records a ON a.shift_id = s.id
-                 WHERE s.id = ?
-                 FOR UPDATE'
-            );
-            $stmt->execute([$shiftId]);
-            $existingShift = $stmt->fetch(PDO::FETCH_ASSOC);
-
-            if (!$existingShift) {
-                throw new RuntimeException('Assigned shift not found.');
-            }
-
-            if ($isManager && (int)$existingShift['department_id'] !== $departmentId) {
-                throw new RuntimeException('You can only edit shifts in your department.');
-            }
-
-            $stmt = $pdo->prepare(
-                "SELECT id, user_id, department_id
-                 FROM employees
-                 WHERE id = ?
-                   AND (employment_status = 'Active' OR id = ?)
-                 LIMIT 1 FOR UPDATE"
-            );
-            $stmt->execute([$employeeId, (int)$existingShift['employee_id']]);
-            $employee = $stmt->fetch(PDO::FETCH_ASSOC);
-
-            if (!$employee) {
-                throw new RuntimeException('Select an active employee.');
-            }
-
-            if ($isManager && (int)$employee['department_id'] !== $departmentId) {
-                throw new RuntimeException('You can only assign shifts to employees in your department.');
-            }
-
-            if (
-                $existingShift['attendance_id'] !== null &&
-                (
-                    (int)$existingShift['employee_id'] !== $employeeId ||
-                    $existingShift['shift_date'] !== $dateText
-                )
-            ) {
-                throw new RuntimeException('A shift with attendance cannot be reassigned or moved to another date.');
-            }
-
-            $stmt = $pdo->prepare(
-                'UPDATE employee_shifts
-                 SET employee_id = ?, shift_date = ?, starts_at = ?, ends_at = ?
-                 WHERE id = ?'
-            );
-            $stmt->execute([
-                $employeeId,
-                $dateText,
-                $start->format('Y-m-d H:i:s'),
-                $end->format('Y-m-d H:i:s'),
-                $shiftId
-            ]);
-
-            attendanceLog(
-                $pdo,
-                $actor,
-                $employee['user_id'] !== null ? (int)$employee['user_id'] : null,
-                'SHIFT_EDIT',
-                'Updated shift #' . $shiftId . ' for employee #' . $employeeId . ' on ' . $dateText
-            );
-
-            $pdo->commit();
-
-            $kind = 'success';
-            $message = 'Assigned shift updated successfully.';
+        /*
+        |--------------------------------------------------------------------------
+        | SAVE MANUAL ATTENDANCE
+        |--------------------------------------------------------------------------
+        */
 
         } elseif ($action === 'manual_save') {
             if (!$isHR) {
                 throw new RuntimeException('Only HR/Admin can enter attendance manually.');
             }
 
-            $shiftId = filter_var($_POST['shift_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $shiftId = filter_var(
+                $_POST['shift_id'] ?? null,
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            );
+
             $dateText = trim((string)($_POST['attendance_date'] ?? ''));
             $timeInText = trim((string)($_POST['manual_time_in'] ?? ''));
             $timeOutText = trim((string)($_POST['manual_time_out'] ?? ''));
@@ -324,14 +286,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->beginTransaction();
 
             $stmt = $pdo->prepare(
-                'SELECT s.id, s.employee_id, s.shift_date, s.starts_at, s.ends_at,
-                        e.user_id, a.id AS attendance_id, a.time_in, a.time_out
+                'SELECT
+                    s.id,
+                    s.employee_id,
+                    s.shift_date,
+                    s.starts_at,
+                    s.ends_at,
+                    e.user_id,
+                    a.id AS attendance_id,
+                    a.time_in,
+                    a.time_out
                  FROM employee_shifts s
                  JOIN employees e ON e.id = s.employee_id
                  LEFT JOIN attendance_records a ON a.shift_id = s.id
                  WHERE s.id = ?
                  FOR UPDATE'
             );
+
             $stmt->execute([$shiftId]);
             $shift = $stmt->fetch(PDO::FETCH_ASSOC);
 
@@ -343,8 +314,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('The selected date does not match the assigned shift.');
             }
 
-            $in = $postedIn ?? ($shift['time_in'] ? new DateTimeImmutable($shift['time_in']) : null);
-            $out = $postedOut ?? ($shift['time_out'] ? new DateTimeImmutable($shift['time_out']) : null);
+            $in = $postedIn ?? (
+                $shift['time_in']
+                    ? new DateTimeImmutable($shift['time_in'])
+                    : null
+            );
+
+            $out = $postedOut ?? (
+                $shift['time_out']
+                    ? new DateTimeImmutable($shift['time_out'])
+                    : null
+            );
 
             if (!$in) {
                 throw new RuntimeException('A Time In is required before Time Out.');
@@ -361,14 +341,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $lower = (new DateTimeImmutable($shift['starts_at']))->modify('-4 hours');
             $upper = (new DateTimeImmutable($shift['ends_at']))->modify('+24 hours');
 
-            if ($in < $lower || $in > $upper || ($out && $out > $upper)) {
+            if (
+                $in < $lower ||
+                $in > $upper ||
+                ($out && ($out > $upper))
+            ) {
                 throw new RuntimeException('Attendance entry is outside the allowed shift recording window.');
             }
 
             if ($shift['attendance_id'] !== null) {
                 $stmt = $pdo->prepare(
-                    'UPDATE attendance_records SET time_in = ?, time_out = ? WHERE id = ?'
+                    'UPDATE attendance_records
+                     SET time_in = ?, time_out = ?
+                     WHERE id = ?'
                 );
+
                 $stmt->execute([
                     $in->format('Y-m-d H:i:s'),
                     $out ? $out->format('Y-m-d H:i:s') : null,
@@ -376,8 +363,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ]);
             } else {
                 $stmt = $pdo->prepare(
-                    'INSERT INTO attendance_records (shift_id, time_in, time_out) VALUES (?, ?, ?)'
+                    'INSERT INTO attendance_records
+                    (shift_id, time_in, time_out)
+                    VALUES (?, ?, ?)'
                 );
+
                 $stmt->execute([
                     $shiftId,
                     $in->format('Y-m-d H:i:s'),
@@ -398,16 +388,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $kind = 'success';
             $message = 'Attendance record saved successfully.';
 
+        /*
+        |--------------------------------------------------------------------------
+        | DELETE SHIFT
+        |--------------------------------------------------------------------------
+        */
+
         } elseif ($action === 'delete_shift') {
-            if (!$canManageShifts) {
-                throw new RuntimeException('You are not allowed to delete shifts.');
+            if (!$isHR) {
+                throw new RuntimeException('Only HR/Admin can delete shifts.');
             }
 
-            if ($isManager && $departmentId <= 0) {
-                throw new RuntimeException('Your account has no assigned department.');
-            }
-
-            $shiftId = filter_var($_POST['shift_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $shiftId = filter_var(
+                $_POST['shift_id'] ?? null,
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            );
 
             if (!$shiftId) {
                 throw new RuntimeException('Invalid assigned shift.');
@@ -416,23 +412,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->beginTransaction();
 
             $stmt = $pdo->prepare(
-                'SELECT s.id, s.employee_id, s.shift_date, e.user_id, e.department_id,
-                        a.id AS attendance_id
+                'SELECT
+                    s.id,
+                    s.employee_id,
+                    s.shift_date,
+                    e.user_id,
+                    a.id AS attendance_id
                  FROM employee_shifts s
                  JOIN employees e ON e.id = s.employee_id
                  LEFT JOIN attendance_records a ON a.shift_id = s.id
                  WHERE s.id = ?
                  FOR UPDATE'
             );
+
             $stmt->execute([$shiftId]);
             $shift = $stmt->fetch(PDO::FETCH_ASSOC);
 
             if (!$shift) {
                 throw new RuntimeException('Shift assignment not found.');
-            }
-
-            if ($isManager && (int)$shift['department_id'] !== $departmentId) {
-                throw new RuntimeException('You can only delete shifts in your department.');
             }
 
             if ($shift['attendance_id'] !== null) {
@@ -459,12 +456,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $kind = 'success';
             $message = 'Assigned shift deleted successfully.';
 
+        /*
+        |--------------------------------------------------------------------------
+        | EMPLOYEE CLOCK IN / CLOCK OUT
+        |--------------------------------------------------------------------------
+        */
+
         } elseif ($action === 'clock_in' || $action === 'clock_out') {
             if (!$isEmployee) {
                 throw new RuntimeException('Only employees can clock in/out for themselves.');
             }
 
-            $shiftId = filter_var($_POST['shift_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $shiftId = filter_var(
+                $_POST['shift_id'] ?? null,
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            );
 
             if (!$shiftId) {
                 throw new RuntimeException('Invalid shift.');
@@ -473,7 +480,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->beginTransaction();
 
             $stmt = $pdo->prepare(
-                "SELECT s.starts_at, s.ends_at, a.id AS attendance_id, a.time_in, a.time_out
+                "SELECT
+                    s.employee_id,
+                    s.shift_date,
+                    s.starts_at,
+                    s.ends_at,
+                    a.id AS attendance_id,
+                    a.time_in,
+                    a.time_out
                  FROM employee_shifts s
                  JOIN employees e ON e.id = s.employee_id
                  LEFT JOIN attendance_records a ON a.shift_id = s.id
@@ -482,6 +496,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                    AND e.employment_status = 'Active'
                  FOR UPDATE"
             );
+
             $stmt->execute([$shiftId, $actor]);
             $shift = $stmt->fetch(PDO::FETCH_ASSOC);
 
@@ -502,7 +517,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new RuntimeException('Time In opens 60 minutes before the shift and closes at shift end.');
                 }
 
-                $stmt = $pdo->prepare('INSERT INTO attendance_records (shift_id, time_in) VALUES (?, ?)');
+                $stmt = $pdo->prepare(
+                    'INSERT INTO attendance_records (shift_id, time_in)
+                     VALUES (?, ?)'
+                );
                 $stmt->execute([$shiftId, $now->format('Y-m-d H:i:s')]);
 
                 $auditAction = 'TIME_IN';
@@ -519,7 +537,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt = $pdo->prepare(
                     'UPDATE attendance_records
                      SET time_out = ?
-                     WHERE shift_id = ? AND time_out IS NULL'
+                     WHERE shift_id = ?
+                       AND time_out IS NULL'
                 );
                 $stmt->execute([$now->format('Y-m-d H:i:s'), $shiftId]);
 
@@ -529,11 +548,103 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 $auditAction = 'TIME_OUT';
                 $message = 'Time Out recorded!';
+
+                // AUTOMATIC OVERTIME DETECTION:
+                // Compare the recorded time-out with the scheduled shift end.
+                // The generated request remains Pending until HR approves it.
+                $actualOut = new DateTimeImmutable(
+                    $now->format('Y-m-d H:i:s'),
+                    new DateTimeZone('Asia/Manila')
+                );
+                $scheduledEnd = new DateTimeImmutable(
+                    (string) $shift['ends_at'],
+                    new DateTimeZone('Asia/Manila')
+                );
+
+                $overtimeSeconds = $actualOut->getTimestamp()
+                    - $scheduledEnd->getTimestamp();
+                $overtimeMinutes = $overtimeSeconds > 0
+                    ? (int) floor($overtimeSeconds / 60)
+                    : 0;
+
+                if ($overtimeMinutes > 0) {
+                    // Do not create a second active request for the same
+                    // employee and shift date (manual or automatic).
+                    $checkOt = $pdo->prepare(
+                        "SELECT id
+                         FROM overtime_requests
+                         WHERE employee_id = ?
+                           AND requested_date = ?
+                           AND status IN ('Pending', 'Approved')
+                           AND deleted_at IS NULL
+                         LIMIT 1
+                         FOR UPDATE"
+                    );
+                    $checkOt->execute([
+                        (int) $shift['employee_id'],
+                        (string) $shift['shift_date']
+                    ]);
+
+                    if (!$checkOt->fetchColumn()) {
+                        $insertOt = $pdo->prepare(
+                            "INSERT INTO overtime_requests
+                             (
+                                 shift_id,
+                                 employee_id,
+                                 requested_date,
+                                 requested_minutes,
+                                 reason,
+                                 status
+                             )
+                             VALUES (?, ?, ?, ?, ?, 'Pending')"
+                        );
+                        $insertOt->execute([
+                            (int) $shiftId,
+                            (int) $shift['employee_id'],
+                            (string) $shift['shift_date'],
+                            $overtimeMinutes,
+                            'Automatically detected from recorded time-out. Awaiting HR approval.'
+                        ]);
+
+                        $overtimeRequestId = (int)$pdo->lastInsertId();
+                        $notifiedHR = notifyOvertimeApprovers(
+                            $pdo,
+                            $overtimeRequestId,
+                            (int)$shift['employee_id'],
+                            (string)$shift['shift_date'],
+                            $overtimeMinutes
+                        );
+
+                        attendanceLog(
+                            $pdo,
+                            $actor,
+                            $actor,
+                            'OVERTIME_AUTO_DETECTED',
+                            'Automatically created Pending overtime request for shift #' .
+                                $shiftId . ' (' . $overtimeMinutes . ' minutes).'
+                        );
+
+                        $message = 'Time Out recorded! ' . $overtimeMinutes .
+                            ' minutes of overtime were detected and submitted for HR approval.';
+                        if ($notifiedHR === 0) {
+                            $message .= ' No active HR Officer account was found, so the request is saved but no notification was sent.';
+                        }
+                    } else {
+                        $message = 'Time Out recorded! An overtime request already exists for this shift date; no duplicate was created.';
+                    }
+                }
             }
 
-            attendanceLog($pdo, $actor, $actor, $auditAction, 'Employee attendance for shift #' . $shiftId);
+            attendanceLog(
+                $pdo,
+                $actor,
+                $actor,
+                $auditAction,
+                'Employee attendance for shift #' . $shiftId
+            );
 
             $pdo->commit();
+
             $kind = 'success';
 
         } else {
@@ -550,7 +661,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
+
         error_log($e->getMessage());
+
         $message = $e->getCode() === '23000'
             ? 'This employee already has a shift or attendance record.'
             : 'Database error. Please check your Attendance tables.';
@@ -559,11 +672,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
+
         error_log($e->getMessage());
         $message = 'Something went wrong. Please try again.';
     }
 
-    $_SESSION['attendance_flash'] = ['kind' => $kind, 'message' => $message];
+    $_SESSION['attendance_flash'] = [
+        'kind' => $kind,
+        'message' => $message
+    ];
 
     header('Location: attendance.php', true, 303);
     exit;
@@ -580,47 +697,29 @@ unset($_SESSION['attendance_flash']);
 
 $employees = [];
 $shifts = [];
-$manualShifts = [];
 
-if ($canManageShifts) {
-    if ($isManager) {
-        $stmt = $pdo->prepare(
-            "SELECT id, employee_code, full_name
-             FROM employees
-             WHERE employment_status = 'Active' AND department_id = ?
-             ORDER BY full_name"
-        );
-        $stmt->execute([$departmentId]);
-        $employees = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    } else {
-        $employees = $pdo->query(
-            "SELECT id, employee_code, full_name
-             FROM employees
-             WHERE employment_status = 'Active'
-             ORDER BY full_name"
-        )->fetchAll(PDO::FETCH_ASSOC);
-    }
+if ($isHR) {
+    $employeeStmt = $pdo->prepare(
+        "SELECT id, employee_code, full_name
+         FROM employees
+         WHERE employment_status = 'Active'
+           AND (user_id IS NULL OR user_id <> ?)
+         ORDER BY full_name"
+    );
+    $employeeStmt->execute([$userId]);
+    $employees = $employeeStmt->fetchAll(PDO::FETCH_ASSOC);
 
-    $shiftScope = $isManager ? 'WHERE e.department_id = ?' : '';
-
-    if ($isHR) {
-        $stmt = $pdo->query(
-            "SELECT s.id, s.employee_id, s.shift_date, s.starts_at, s.ends_at,
-                    a.id AS attendance_id
-             FROM employee_shifts s
-             JOIN employees e ON e.id = s.employee_id
-             LEFT JOIN attendance_records a ON a.shift_id = s.id
-             WHERE s.ends_at >= NOW()
-               AND e.employment_status = 'Active'
-             ORDER BY s.shift_date ASC, s.starts_at ASC"
-        );
-        $manualShifts = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    }
-
-    $stmt = $pdo->prepare(
-        "SELECT s.*, e.full_name, e.employee_code, e.user_id, e.department_id,
-                d.department_name, a.id AS attendance_id, a.time_in, a.time_out,
-                lr.id AS approved_leave_id, lr.is_paid AS leave_paid
+    $shifts = $pdo->query(
+        "SELECT
+            s.*,
+            e.full_name,
+            e.employee_code,
+            e.user_id,
+            d.department_name,
+            a.time_in,
+            a.time_out,
+            lr.id AS approved_leave_id,
+            lr.is_paid AS leave_paid
          FROM employee_shifts s
          JOIN employees e ON e.id = s.employee_id
          JOIN departments d ON d.id = e.department_id
@@ -629,18 +728,22 @@ if ($canManageShifts) {
            ON lr.employee_id = s.employee_id
           AND lr.status = 'Approved'
           AND s.shift_date BETWEEN lr.start_date AND lr.end_date
-         $shiftScope
          ORDER BY s.shift_date DESC, s.id DESC
          LIMIT 200"
-    );
-    $stmt->execute($isManager ? [$departmentId] : []);
-    $shifts = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    )->fetchAll(PDO::FETCH_ASSOC);
 
 } else {
     $stmt = $pdo->prepare(
-        "SELECT s.*, e.full_name, e.employee_code, e.user_id, d.department_name,
-                a.time_in, a.time_out,
-                lr.id AS approved_leave_id, lr.is_paid AS leave_paid
+        "SELECT
+            s.*,
+            e.full_name,
+            e.employee_code,
+            e.user_id,
+            d.department_name,
+            a.time_in,
+            a.time_out,
+            lr.id AS approved_leave_id,
+            lr.is_paid AS leave_paid
          FROM employee_shifts s
          JOIN employees e ON e.id = s.employee_id
          JOIN departments d ON d.id = e.department_id
@@ -654,6 +757,7 @@ if ($canManageShifts) {
          ORDER BY s.shift_date DESC, s.id DESC
          LIMIT 200"
     );
+
     $stmt->execute([$userId]);
     $shifts = $stmt->fetchAll(PDO::FETCH_ASSOC);
 }
@@ -683,83 +787,19 @@ foreach ($shifts as $shift) {
         $nextShift = $shift;
     }
 }
+
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+
 <title>Attendance | McDonald's San Pedro Bayan</title>
+
 <link rel="stylesheet" href="../css/style.css">
 
 <style>
-.shift-delete-dialog {
-    width: min(420px, calc(100% - 32px));
-    padding: 0;
-    border: 1px solid #e7e7e7;
-    border-radius: 14px;
-    background: #fff;
-    color: #242424;
-    box-shadow: 0 15px 45px rgba(0, 0, 0, .20);
-}
-
-.shift-delete-dialog::backdrop {
-    background: rgba(0, 0, 0, .55);
-}
-
-.shift-delete-content {
-    padding: 25px;
-}
-
-.shift-delete-content h3 {
-    margin: 0 0 10px;
-    font-size: 19px;
-    color: #242424;
-}
-
-.shift-delete-content p {
-    margin: 0;
-    color: #777;
-    font-size: 14px;
-    line-height: 1.6;
-}
-
-.shift-delete-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 10px;
-    margin-top: 25px;
-}
-
-.shift-delete-btn {
-    min-width: 90px;
-    height: 39px;
-    padding: 0 17px;
-    border: 0;
-    border-radius: 7px;
-    font-size: 13px;
-    font-weight: 700;
-    cursor: pointer;
-}
-
-.shift-delete-btn.cancel {
-    background: #eeeeee;
-    color: #555;
-}
-
-.shift-delete-btn.cancel:hover {
-    background: #dedede;
-}
-
-.shift-delete-btn.confirm {
-    background: #bd001f;
-    color: #fff;
-}
-
-.shift-delete-btn.confirm:hover {
-    background: #990019;
-}
-
 .attendance-page {
     width: 100%;
     max-width: 1500px;
@@ -847,14 +887,6 @@ foreach ($shifts as $shift) {
 .att-field select:focus {
     border-color: #bd001f;
     box-shadow: 0 0 0 2px rgba(189,0,31,.08);
-}
-
-.att-field-note {
-    display: block;
-    margin-top: 6px;
-    color: #777;
-    font-size: 11px;
-    line-height: 1.4;
 }
 
 .att-btn {
@@ -999,52 +1031,6 @@ foreach ($shifts as $shift) {
     cursor: pointer;
 }
 
-.att-shift-actions {
-    display: grid;
-    gap: 7px;
-    min-width: 220px;
-}
-
-.att-edit-shift summary {
-    display: inline-block;
-    list-style: none;
-    background: #e9eef5;
-    color: #334155;
-    cursor: pointer;
-}
-
-.att-edit-shift summary::-webkit-details-marker {
-    display: none;
-}
-
-.att-edit-form {
-    display: grid;
-    gap: 8px;
-    margin-top: 8px;
-    padding: 10px;
-    border: 1px solid #e3e5e8;
-    border-radius: 8px;
-    background: #fff;
-}
-
-.att-edit-form label {
-    display: grid;
-    gap: 4px;
-    color: #555;
-    font-size: 11px;
-    font-weight: 700;
-}
-
-.att-edit-form input,
-.att-edit-form select {
-    width: 100%;
-    min-height: 34px;
-    padding: 6px 8px;
-    border: 1px solid #dedede;
-    border-radius: 6px;
-    font: inherit;
-}
-
 .att-small-btn.delete {
     background: #f9e7e7;
     color: #9b3434;
@@ -1118,15 +1104,11 @@ foreach ($shifts as $shift) {
         <div class="attendance-page">
 
             <div class="att-title">
-                <h1><?= $isHR
-                    ? 'Attendance & Shift Logs'
-                    : ($isManager ? 'Department Attendance & Shift Management' : 'My Attendance') ?></h1>
+                <h1><?= $isHR ? 'Attendance & Shift Logs' : 'My Attendance' ?></h1>
                 <p>
                     <?= $isHR
                         ? 'Web punch & HR manual entry active (no biometric hardware device configured).'
-                        : ($isManager
-                            ? 'Manage assigned shifts and review attendance for your department.'
-                            : 'View your assigned shifts and record your attendance.') ?>
+                        : 'View your assigned shifts and record your attendance.' ?>
                 </p>
             </div>
 
@@ -1137,6 +1119,7 @@ foreach ($shifts as $shift) {
             <?php endif; ?>
 
             <div class="att-stats">
+
                 <div class="att-stat">
                     <span>Displayed Shifts</span>
                     <strong><?= count($shifts) ?></strong>
@@ -1151,20 +1134,33 @@ foreach ($shifts as $shift) {
                     <span>Possible Absences</span>
                     <strong><?= $possibleAbsence ?></strong>
                 </div>
+
             </div>
 
             <?php if ($isHR): ?>
+
+                <!-- MANUAL ATTENDANCE ENTRY -->
+
                 <section class="att-panel">
+
                     <h2>Manual / Admin Attendance Entry</h2>
 
-                    <form class="att-form" method="POST" action="attendance.php" id="manualAttendanceForm">
+                    <form
+                        class="att-form"
+                        method="POST"
+                        action="attendance.php"
+                        id="manualAttendanceForm"
+                    >
+
                         <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
                         <input type="hidden" name="action" value="manual_save">
 
                         <div class="att-field">
                             <label for="manualEmployee">Employee</label>
+
                             <select id="manualEmployee" required>
                                 <option value="">Select Employee</option>
+
                                 <?php foreach ($employees as $employee): ?>
                                     <option value="<?= (int)$employee['id'] ?>">
                                         <?= escape($employee['employee_code'] . ' - ' . $employee['full_name']) ?>
@@ -1175,113 +1171,170 @@ foreach ($shifts as $shift) {
 
                         <div class="att-field">
                             <label for="manualShift">Shift</label>
-                            <select id="manualShift" name="shift_id" required disabled>
-                                <option value="">Select Employee First</option>
-                                <?php foreach ($manualShifts as $shift): ?>
+
+                            <select
+                                id="manualShift"
+                                name="shift_id"
+                                required
+                                disabled
+                            >
+                                <option value="">Select Shift</option>
+
+                                <?php foreach ($shifts as $shift): ?>
                                     <option
                                         value="<?= (int)$shift['id'] ?>"
                                         data-employee="<?= (int)$shift['employee_id'] ?>"
                                         data-date="<?= escape($shift['shift_date']) ?>"
+                                        data-start="<?= escape(date('h:i A', strtotime($shift['starts_at']))) ?>"
+                                        data-end="<?= escape(date('h:i A', strtotime($shift['ends_at']))) ?>"
                                     >
                                         <?= escape(
-                                            date('M j, Y', strtotime($shift['shift_date'])) .
-                                            ' · ' .
                                             date('h:i A', strtotime($shift['starts_at'])) .
                                             ' - ' .
-                                            date('h:i A', strtotime($shift['ends_at'])) .
-                                            (!empty($shift['attendance_id']) ? ' · Has attendance — correction' : '')
+                                            date('h:i A', strtotime($shift['ends_at']))
                                         ) ?>
                                     </option>
                                 <?php endforeach; ?>
+
                             </select>
                         </div>
 
                         <div class="att-field">
                             <label for="attendanceDate">Date</label>
-                            <input type="date" id="attendanceDate" name="attendance_date" required>
+                            <input
+                                type="date"
+                                id="attendanceDate"
+                                name="attendance_date"
+                                value="<?= date('Y-m-d') ?>"
+                                required
+                            >
                         </div>
 
                         <div class="att-field">
                             <label for="manualTimeIn">Time In</label>
-                            <input type="time" id="manualTimeIn" name="manual_time_in">
+                            <input
+                                type="time"
+                                id="manualTimeIn"
+                                name="manual_time_in"
+                            >
                         </div>
 
                         <div class="att-field">
                             <label for="manualTimeOut">Time Out</label>
-                            <input type="time" id="manualTimeOut" name="manual_time_out">
+                            <input
+                                type="time"
+                                id="manualTimeOut"
+                                name="manual_time_out"
+                            >
                         </div>
 
                         <div class="att-field">
                             <label>&nbsp;</label>
-                            <button class="att-btn" type="submit">Save Record</button>
+                            <button class="att-btn" type="submit">
+                                Save Record
+                            </button>
                         </div>
+
                     </form>
 
                     <p class="att-note">
-                        Select an employee and one of their assigned upcoming shifts before saving.
-                        Existing attendance entries for an available shift will be updated when corrected.
+                        Select an employee and assigned shift before saving.
+                        Existing attendance entries will be updated when corrected.
                     </p>
-                </section>
-            <?php endif; ?>
 
-            <?php if ($canManageShifts): ?>
+                </section>
+
+                <!-- ASSIGN SHIFT -->
+
                 <section class="att-panel">
+
                     <h2>Assign Employee Shift</h2>
 
-                    <?php if ($isManager && $departmentId <= 0): ?>
-                        <p class="att-note">Your account has no assigned department. Contact an Administrator.</p>
-                    <?php endif; ?>
+                    <form
+                        class="att-form"
+                        method="POST"
+                        action="attendance.php"
+                    >
 
-                    <form class="att-form" method="POST" action="attendance.php">
                         <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
                         <input type="hidden" name="action" value="schedule">
 
                         <div class="att-field">
                             <label for="scheduleEmployee">Employee</label>
-                            <select id="scheduleEmployee" name="employee_id" required>
+
+                            <select
+                                id="scheduleEmployee"
+                                name="employee_id"
+                                required
+                            >
                                 <option value="">Select Employee</option>
+
                                 <?php foreach ($employees as $employee): ?>
                                     <option value="<?= (int)$employee['id'] ?>">
                                         <?= escape($employee['employee_code'] . ' - ' . $employee['full_name']) ?>
                                     </option>
                                 <?php endforeach; ?>
+
                             </select>
                         </div>
 
                         <div class="att-field">
                             <label for="shiftDate">Shift Date</label>
-                            <input type="date" id="shiftDate" name="shift_date" value="<?= date('Y-m-d') ?>" required>
+                            <input
+                                type="date"
+                                id="shiftDate"
+                                name="shift_date"
+                                value="<?= date('Y-m-d') ?>"
+                                required
+                            >
                         </div>
 
                         <div class="att-field">
                             <label for="startTime">Start Time</label>
-                            <input type="time" id="startTime" name="start_time" required>
+                            <input
+                                type="time"
+                                id="startTime"
+                                name="start_time"
+                                required
+                            >
                         </div>
 
                         <div class="att-field">
                             <label for="endTime">End Time</label>
-                            <input type="time" id="endTime" name="end_time" required>
+                            <input
+                                type="time"
+                                id="endTime"
+                                name="end_time"
+                                required
+                            >
                         </div>
 
                         <div class="att-field">
                             <label>&nbsp;</label>
-                            <button class="att-btn" type="submit">Assign Shift</button>
+                            <button class="att-btn" type="submit">
+                                Assign Shift
+                            </button>
                         </div>
-                    </form>
-                </section>
-            <?php endif; ?>
 
-            <?php if ($isEmployee): ?>
+                    </form>
+
+                </section>
+
+            <?php elseif ($isEmployee): ?>
+
                 <section class="att-panel">
+
                     <h2>Time In / Time Out</h2>
 
                     <?php if ($nextShift): ?>
+
                         <div class="clock-box">
+
                             <strong>
                                 <?= escape(attendanceDate($nextShift['shift_date'])) ?>
                                 ·
                                 <?= escape(attendanceTime($nextShift['starts_at'])) ?>
-                                -
+                                - 
                                 <?= escape(attendanceTime($nextShift['ends_at'])) ?>
                             </strong>
 
@@ -1292,79 +1345,116 @@ foreach ($shifts as $shift) {
                             </p>
 
                             <?php
-                            $canIn = !$nextShift['time_in'] &&
+                            $canIn =
+                                !$nextShift['time_in'] &&
                                 $nowTs >= strtotime($nextShift['starts_at']) - 3600 &&
                                 $nowTs <= strtotime($nextShift['ends_at']);
 
-                            $canOut = $nextShift['time_in'] &&
+                            $canOut =
+                                $nextShift['time_in'] &&
                                 !$nextShift['time_out'] &&
                                 $nowTs >= strtotime($nextShift['time_in']) &&
                                 $nowTs <= strtotime($nextShift['ends_at']) + 86400;
                             ?>
 
                             <?php if ($canIn || $canOut): ?>
+
                                 <form method="POST" action="attendance.php">
+
                                     <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
                                     <input type="hidden" name="shift_id" value="<?= (int)$nextShift['id'] ?>">
-                                    <input type="hidden" name="action" value="<?= $canIn ? 'clock_in' : 'clock_out' ?>">
+                                    <input
+                                        type="hidden"
+                                        name="action"
+                                        value="<?= $canIn ? 'clock_in' : 'clock_out' ?>"
+                                    >
+
                                     <button class="att-btn" type="submit">
                                         <?= $canIn ? 'Time In Now' : 'Time Out Now' ?>
                                     </button>
+
                                 </form>
+
                             <?php else: ?>
-                                <p class="att-note">Time In/Out is not available for this shift right now.</p>
+
+                                <p class="att-note">
+                                    Time In/Out is not available for this shift right now.
+                                </p>
+
                             <?php endif; ?>
+
                         </div>
+
                     <?php else: ?>
+
                         <p class="att-note">
-                            No assigned shift is currently available for clocking. Please contact HR.
+                            No assigned shift is currently available for clocking.
+                            Please contact HR.
                         </p>
+
                     <?php endif; ?>
+
                 </section>
+
             <?php endif; ?>
 
+            <!-- ATTENDANCE RECORDS -->
+
             <section class="att-panel">
-                <h2><?= $isHR ? 'Attendance Records' : ($isManager ? 'Department Attendance Records' : 'My Shift History') ?></h2>
+
+                <h2><?= $isHR ? 'Attendance Records' : 'My Shift History' ?></h2>
 
                 <div class="att-table-wrap">
+
                     <table class="att-table">
+
                         <thead>
                             <tr>
                                 <th>Date</th>
-                                <?php if ($showEmployeeColumns): ?>
+
+                                <?php if ($isHR): ?>
                                     <th>Employee</th>
                                 <?php endif; ?>
+
                                 <th>Shift</th>
                                 <th>Time In / Out</th>
                                 <th>Worked Hrs</th>
                                 <th>Late (m)</th>
-                                <th>Undertime (m)</th>
                                 <th>Status</th>
                                 <th>Source</th>
-                                <?php if ($canManageShifts): ?>
+
+                                <?php if ($isHR): ?>
                                     <th>Actions</th>
                                 <?php endif; ?>
                             </tr>
                         </thead>
 
                         <tbody>
+
                         <?php foreach ($shifts as $shift): ?>
+
                             <?php
                             $state = attendanceStatus($shift);
 
-                            $inTimestamp = $shift['time_in'] ? strtotime($shift['time_in']) : null;
-                            $outTimestamp = $shift['time_out'] ? strtotime($shift['time_out']) : null;
+                            $inTimestamp = $shift['time_in']
+                                ? strtotime($shift['time_in'])
+                                : null;
+
+                            $outTimestamp = $shift['time_out']
+                                ? strtotime($shift['time_out'])
+                                : null;
 
                             $lateMinutes = $inTimestamp
-                                ? max(0, (int)floor(($inTimestamp - strtotime($shift['starts_at'])) / 60))
+                                ? max(
+                                    0,
+                                    (int)floor(
+                                        ($inTimestamp - strtotime($shift['starts_at'])) / 60
+                                    )
+                                )
                                 : null;
 
                             $workedHours = ($inTimestamp && $outTimestamp)
                                 ? max(0, ($outTimestamp - $inTimestamp) / 3600)
-                                : null;
-
-                            $undertimeMinutes = $outTimestamp
-                                ? max(0, (int)floor((strtotime($shift['ends_at']) - $outTimestamp) / 60))
                                 : null;
 
                             $tag = 'neutral';
@@ -1383,9 +1473,13 @@ foreach ($shifts as $shift) {
                             ?>
 
                             <tr>
-                                <td><?= escape(attendanceDate($shift['shift_date'])) ?></td>
 
-                                <?php if ($showEmployeeColumns): ?>
+                                <td>
+                                    <?= escape(attendanceDate($shift['shift_date'])) ?>
+                                </td>
+
+                                <?php if ($isHR): ?>
+
                                     <td>
                                         <strong><?= escape($shift['full_name']) ?></strong>
                                         <small>
@@ -1394,10 +1488,15 @@ foreach ($shifts as $shift) {
                                             <?= escape($shift['department_name']) ?>
                                         </small>
                                     </td>
+
                                 <?php endif; ?>
 
                                 <td>
-                                    <?= escape(attendanceTime($shift['starts_at']) . ' - ' . attendanceTime($shift['ends_at'])) ?>
+                                    <?= escape(
+                                        attendanceTime($shift['starts_at']) .
+                                        ' - ' .
+                                        attendanceTime($shift['ends_at'])
+                                    ) ?>
                                 </td>
 
                                 <td>
@@ -1406,98 +1505,83 @@ foreach ($shifts as $shift) {
                                     <?= escape(attendanceTime($shift['time_out'])) ?>
                                 </td>
 
-                                <td><?= $workedHours !== null ? number_format($workedHours, 2) : '—' ?></td>
-                                <td><?= $lateMinutes !== null ? (string)$lateMinutes : '—' ?></td>
-                                <td><?= $undertimeMinutes !== null ? (string)$undertimeMinutes : '—' ?></td>
+                                <td>
+                                    <?= $workedHours !== null
+                                        ? number_format($workedHours, 2)
+                                        : '—' ?>
+                                </td>
 
                                 <td>
-                                    <span class="att-tag <?= $tag ?>"><?= escape($state) ?></span>
+                                    <?= $lateMinutes !== null
+                                        ? (string)$lateMinutes
+                                        : '—' ?>
+                                </td>
+
+                                <td>
+                                    <span class="att-tag <?= $tag ?>">
+                                        <?= escape($state) ?>
+                                    </span>
                                 </td>
 
                                 <td><?= escape($source) ?></td>
 
-                                <?php if ($canManageShifts): ?>
+                                <?php if ($isHR): ?>
+
                                     <td>
-                                        <div class="att-shift-actions">
-                                            <details class="att-edit-shift">
-                                                <summary class="att-small-btn">Edit</summary>
+                                        <form
+                                            method="POST"
+                                            action="attendance.php"
+                                            onsubmit="return confirm('Delete this assigned shift?');"
+                                        >
+                                            <input
+                                                type="hidden"
+                                                name="csrf_token"
+                                                value="<?= escape(csrf_token()) ?>"
+                                            >
+                                            <input
+                                                type="hidden"
+                                                name="action"
+                                                value="delete_shift"
+                                            >
+                                            <input
+                                                type="hidden"
+                                                name="shift_id"
+                                                value="<?= (int)$shift['id'] ?>"
+                                            >
 
-                                                <form method="POST" action="attendance.php" class="att-edit-form">
-                                                    <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
-                                                    <input type="hidden" name="action" value="edit_shift">
-                                                    <input type="hidden" name="shift_id" value="<?= (int)$shift['id'] ?>">
-
-                                                    <label>
-                                                        Employee
-                                                        <select name="employee_id" <?= $shift['attendance_id'] !== null ? 'disabled' : '' ?> required>
-                                                            <option value="<?= (int)$shift['employee_id'] ?>" selected>
-                                                                <?= escape($shift['employee_code'] . ' - ' . $shift['full_name']) ?>
-                                                            </option>
-
-                                                            <?php foreach ($employees as $editEmployee): ?>
-                                                                <?php if ((int)$editEmployee['id'] === (int)$shift['employee_id']) { continue; } ?>
-                                                                <option value="<?= (int)$editEmployee['id'] ?>">
-                                                                    <?= escape($editEmployee['employee_code'] . ' - ' . $editEmployee['full_name']) ?>
-                                                                </option>
-                                                            <?php endforeach; ?>
-                                                        </select>
-
-                                                        <?php if ($shift['attendance_id'] !== null): ?>
-                                                            <input type="hidden" name="employee_id" value="<?= (int)$shift['employee_id'] ?>">
-                                                        <?php endif; ?>
-                                                    </label>
-
-                                                    <label>
-                                                        Shift Date
-                                                        <input type="date" name="shift_date" value="<?= escape($shift['shift_date']) ?>" <?= $shift['attendance_id'] !== null ? 'readonly' : '' ?> required>
-                                                    </label>
-
-                                                    <label>
-                                                        Start Time
-                                                        <input type="time" name="start_time" value="<?= escape(date('H:i', strtotime($shift['starts_at']))) ?>" required>
-                                                    </label>
-
-                                                    <label>
-                                                        End Time
-                                                        <input type="time" name="end_time" value="<?= escape(date('H:i', strtotime($shift['ends_at']))) ?>" required>
-                                                    </label>
-
-                                                    <?php if ($shift['attendance_id'] !== null): ?>
-                                                        <small>Existing attendance keeps this shift tied to its employee and date.</small>
-                                                    <?php endif; ?>
-
-                                                    <button class="att-btn" type="submit">Save Changes</button>
-                                                </form>
-                                            </details>
-
-                                            <form method="POST" action="attendance.php" class="delete-shift-form">
-                                                <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
-                                                <input type="hidden" name="action" value="delete_shift">
-                                                <input type="hidden" name="shift_id" value="<?= (int)$shift['id'] ?>">
-
-                                                <button
-                                                    type="submit"
-                                                    class="att-small-btn delete"
-                                                    <?= $shift['attendance_id'] !== null ? 'disabled' : '' ?>
-                                                >
-                                                    Delete
-                                                </button>
-                                            </form>
-                                        </div>
+                                            <button
+                                                type="submit"
+                                                class="att-small-btn delete"
+                                                <?= ($shift['time_in'] || $shift['time_out']) ? 'disabled' : '' ?>
+                                            >
+                                                Delete
+                                            </button>
+                                        </form>
                                     </td>
+
                                 <?php endif; ?>
+
                             </tr>
+
                         <?php endforeach; ?>
 
                         <?php if (!$shifts): ?>
+
                             <tr>
-                                <td colspan="<?= $showEmployeeColumns ? 10 : 8 ?>" style="text-align:center;padding:28px;color:#888;">
+                                <td
+                                    colspan="<?= $isHR ? 9 : 7 ?>"
+                                    style="text-align:center;padding:28px;color:#888;"
+                                >
                                     No attendance records found.
                                 </td>
                             </tr>
+
                         <?php endif; ?>
+
                         </tbody>
+
                     </table>
+
                 </div>
 
                 <p class="att-note">
@@ -1505,51 +1589,42 @@ foreach ($shifts as $shift) {
                     Meal breaks and approved overtime are not yet deducted or calculated.
                     Latest 200 shifts are displayed.
                 </p>
+
             </section>
 
         </div>
+
     </main>
+
 </div>
-
-<!-- DELETE SHIFT CONFIRMATION -->
-
-<dialog class="shift-delete-dialog" id="deleteShiftDialog">
-    <div class="shift-delete-content">
-        <h3>Confirm Delete</h3>
-
-        <p>
-            Are you sure you want to delete this assigned shift?
-            This action cannot be undone.
-        </p>
-
-        <div class="shift-delete-actions">
-            <button type="button" class="shift-delete-btn cancel" id="cancelDeleteShift">
-                Cancel
-            </button>
-
-            <button type="button" class="shift-delete-btn confirm" id="confirmDeleteShift">
-                Confirm Delete
-            </button>
-        </div>
-    </div>
-</dialog>
 
 <!-- LOGOUT CONFIRMATION -->
 
 <dialog class="confirm-dialog" id="logoutDialog">
+
     <h3>Confirm Logout</h3>
+
     <p>Are you sure you want to log out?</p>
 
     <div class="dialog-actions">
+
         <form method="dialog">
             <button class="dialog-btn" type="submit">Cancel</button>
         </form>
 
         <form action="../logout.php" method="POST">
-            <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
-            <button type="submit" class="dialog-btn confirm">Log Out</button>
+            <input
+                type="hidden"
+                name="csrf_token"
+                value="<?= escape(csrf_token()) ?>"
+            >
+            <button type="submit" class="dialog-btn confirm">
+                Log Out
+            </button>
         </form>
+
     </div>
+
 </dialog>
 
 <script>
@@ -1584,65 +1659,6 @@ if (openLogout && logoutDialog) {
 
 /*
 |--------------------------------------------------------------------------
-| DELETE SHIFT CONFIRMATION
-|--------------------------------------------------------------------------
-*/
-
-const deleteShiftDialog = document.getElementById('deleteShiftDialog');
-const cancelDeleteShift = document.getElementById('cancelDeleteShift');
-const confirmDeleteShift = document.getElementById('confirmDeleteShift');
-
-let pendingDeleteForm = null;
-
-document.querySelectorAll('.delete-shift-form').forEach(function (form) {
-    form.addEventListener('submit', function (event) {
-        event.preventDefault();
-
-        if (!deleteShiftDialog) {
-            return;
-        }
-
-        pendingDeleteForm = form;
-        deleteShiftDialog.showModal();
-    });
-});
-
-if (cancelDeleteShift) {
-    cancelDeleteShift.addEventListener('click', function () {
-        pendingDeleteForm = null;
-        deleteShiftDialog.close();
-    });
-}
-
-if (confirmDeleteShift) {
-    confirmDeleteShift.addEventListener('click', function () {
-        if (!pendingDeleteForm) {
-            return;
-        }
-
-        const formToDelete = pendingDeleteForm;
-        pendingDeleteForm = null;
-
-        deleteShiftDialog.close();
-        formToDelete.submit();
-    });
-}
-
-if (deleteShiftDialog) {
-    deleteShiftDialog.addEventListener('click', function (event) {
-        if (event.target === deleteShiftDialog) {
-            pendingDeleteForm = null;
-            deleteShiftDialog.close();
-        }
-    });
-
-    deleteShiftDialog.addEventListener('close', function () {
-        pendingDeleteForm = null;
-    });
-}
-
-/*
-|--------------------------------------------------------------------------
 | MANUAL ATTENDANCE EMPLOYEE / SHIFT FILTER
 |--------------------------------------------------------------------------
 */
@@ -1657,77 +1673,46 @@ function filterAttendanceShifts() {
     }
 
     const employeeId = manualEmployee.value;
-    const selectedShiftId = manualShift.value;
-    const options = manualShift.querySelectorAll('option');
+    const selectedDate = attendanceDate.value;
 
-    let available = false;
+    manualShift.value = '';
+    manualShift.disabled = !employeeId || !selectedDate;
+
+    const options = manualShift.querySelectorAll('option');
 
     options.forEach(function (option) {
         if (!option.value) {
             option.hidden = false;
-            option.disabled = false;
-            option.textContent = employeeId ? 'Select Assigned Shift' : 'Select Employee First';
             return;
         }
 
-        const matchesEmployee = employeeId !== '' && option.dataset.employee === employeeId;
+        const matchesEmployee =
+            option.dataset.employee === employeeId;
 
-        option.hidden = !matchesEmployee;
-        option.disabled = !matchesEmployee;
+        const matchesDate =
+            option.dataset.date === selectedDate;
 
-        if (matchesEmployee) {
-            available = true;
-        }
+        const visible = matchesEmployee && matchesDate;
+
+        option.hidden = !visible;
+        option.disabled = !visible;
     });
 
-    if (selectedShiftId) {
-        const selectedOption = Array.from(options).find(function (option) {
-            return option.value === selectedShiftId;
-        });
-
-        if (!selectedOption || selectedOption.disabled) {
-            manualShift.value = '';
-            attendanceDate.value = '';
-        }
-    }
-
-    manualShift.disabled = !employeeId || !available;
-
-    if (employeeId && !available) {
-        manualShift.options[0].textContent = 'No Upcoming Assigned Shifts';
-    }
-}
-
-if (manualShift) {
-    manualShift.addEventListener('change', function () {
-        const selectedOption = manualShift.selectedOptions[0];
-
-        if (selectedOption && selectedOption.value && attendanceDate) {
-            attendanceDate.value = selectedOption.dataset.date;
-        }
+    const available = Array.from(options).some(function (option) {
+        return option.value && !option.disabled;
     });
+
+    if (employeeId && selectedDate && !available) {
+        manualShift.disabled = true;
+    }
 }
 
 if (manualEmployee) {
-    manualEmployee.addEventListener('change', function () {
-        manualShift.value = '';
-        attendanceDate.value = '';
-        filterAttendanceShifts();
-    });
+    manualEmployee.addEventListener('change', filterAttendanceShifts);
 }
 
 if (attendanceDate) {
-    attendanceDate.addEventListener('change', function () {
-        const selectedOption = manualShift && manualShift.selectedOptions[0];
-
-        if (
-            selectedOption &&
-            selectedOption.value &&
-            selectedOption.dataset.date !== attendanceDate.value
-        ) {
-            manualShift.value = '';
-        }
-    });
+    attendanceDate.addEventListener('change', filterAttendanceShifts);
 }
 
 filterAttendanceShifts();
@@ -1744,12 +1729,6 @@ if (manualForm) {
     manualForm.addEventListener('submit', function (event) {
         const timeIn = document.getElementById('manualTimeIn').value;
         const timeOut = document.getElementById('manualTimeOut').value;
-
-        if (!manualShift || !manualShift.value) {
-            event.preventDefault();
-            alert('Select an assigned shift first.');
-            return;
-        }
 
         if (!timeIn && !timeOut) {
             event.preventDefault();

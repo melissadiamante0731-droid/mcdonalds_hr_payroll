@@ -4,9 +4,6 @@ if (defined('MCD_ACCOUNT_WIDGET_RENDERED')) {
 }
 define('MCD_ACCOUNT_WIDGET_RENDERED', true);
 
-// SHARED ACCOUNT INFORMATION WIDGET
-// McDonald's Account Profile + Notification Bell
-
 require_once __DIR__ . '/notifications.php';
 
 $accountWidgetUser = (
@@ -78,10 +75,27 @@ $accountWidgetCurrentPage = (string) (
 if (strpos($accountWidgetCurrentPage, '/mcdonalds_hr_payroll/') !== 0) {
     $accountWidgetCurrentPage = '/mcdonalds_hr_payroll/';
 }
+
+/*
+ * NEW HIRE NOTIFICATIONS ARE DISPLAY-ONLY.
+ * They must not be clickable or automatically marked as read.
+ */
+function accountWidgetIsDisplayOnlyNotification(array $notification): bool
+{
+    $type = strtolower(trim((string) ($notification['type'] ?? '')));
+
+    $type = str_replace(['-', ' '], '_', $type);
+
+    return in_array($type, [
+        'new_hire',
+        'new_employee',
+        'employee_hired',
+        'new_hire_notification'
+    ], true);
+}
 ?>
 
 <style>
-/* ACCOUNT CONTROLS HOSTED IN THE PAGE TOPBAR */
 .account-topbar-area {
     display: flex;
     flex: 0 0 auto;
@@ -93,7 +107,6 @@ if (strpos($accountWidgetCurrentPage, '/mcdonalds_hr_payroll/') !== 0) {
     z-index: 1000;
 }
 
-/* ACCOUNT CONTROLS - NORMAL TOPBAR FLOW */
 .account-inline-controls {
     display: inline-flex;
     flex-direction: row;
@@ -109,7 +122,6 @@ if (strpos($accountWidgetCurrentPage, '/mcdonalds_hr_payroll/') !== 0) {
     z-index: 1000;
 }
 
-/* PROFILE ICON */
 .account-top-trigger {
     width: 40px;
     height: 40px;
@@ -135,7 +147,6 @@ if (strpos($accountWidgetCurrentPage, '/mcdonalds_hr_payroll/') !== 0) {
     height: 21px;
 }
 
-/* NOTIFICATION BELL */
 .notification-wrapper {
     position: relative;
     display: inline-flex;
@@ -182,7 +193,6 @@ if (strpos($accountWidgetCurrentPage, '/mcdonalds_hr_payroll/') !== 0) {
     font-weight: 800;
 }
 
-/* NOTIFICATION DROPDOWN */
 .notification-dropdown {
     display: none;
     flex-direction: column;
@@ -252,6 +262,16 @@ if (strpos($accountWidgetCurrentPage, '/mcdonalds_hr_payroll/') !== 0) {
     background: #FFF9E9;
 }
 
+/* DISPLAY-ONLY NEW HIRE NOTIFICATION */
+.notification-item.display-only {
+    cursor: default;
+    pointer-events: none;
+}
+
+.notification-item.display-only:hover {
+    background: inherit;
+}
+
 .notification-item-title {
     margin-bottom: 5px;
     color: #252525;
@@ -308,7 +328,6 @@ if (strpos($accountWidgetCurrentPage, '/mcdonalds_hr_payroll/') !== 0) {
     text-decoration: none;
 }
 
-/* ACCOUNT INFORMATION DIALOG */
 .account-info-dialog {
     display: none;
     position: fixed;
@@ -416,7 +435,6 @@ if (strpos($accountWidgetCurrentPage, '/mcdonalds_hr_payroll/') !== 0) {
     overflow-wrap: anywhere;
 }
 
-/* CHANGE PASSWORD LINK */
 .account-password-link {
     display: flex;
     align-items: center;
@@ -441,7 +459,6 @@ if (strpos($accountWidgetCurrentPage, '/mcdonalds_hr_payroll/') !== 0) {
     color: #FFFFFF;
 }
 
-/* MOBILE */
 @media (max-width: 600px) {
     .account-inline-controls {
         gap: 6px;
@@ -463,7 +480,6 @@ if (strpos($accountWidgetCurrentPage, '/mcdonalds_hr_payroll/') !== 0) {
 
 <div class="account-inline-controls">
 
-    <!-- NOTIFICATION BELL -->
     <div class="notification-wrapper">
 
         <button
@@ -538,42 +554,27 @@ if (strpos($accountWidgetCurrentPage, '/mcdonalds_hr_payroll/') !== 0) {
 
                     <?php foreach ($accountWidgetNotifications as $notification): ?>
 
-                        <form
-                            method="POST"
-                            action="/mcdonalds_hr_payroll/includes/notification_action.php"
-                        >
-                            <input
-                                type="hidden"
-                                name="csrf_token"
-                                value="<?= htmlspecialchars(csrf_token(), ENT_QUOTES, 'UTF-8') ?>"
-                            >
+                        <?php
+                        $isDisplayOnly = accountWidgetIsDisplayOnlyNotification($notification);
+                        $notificationClass = 'notification-item';
 
-                            <input
-                                type="hidden"
-                                name="action"
-                                value="open"
-                            >
+                        if (empty($notification['is_read'])) {
+                            $notificationClass .= ' unread';
+                        }
 
-                            <input
-                                type="hidden"
-                                name="notification_id"
-                                value="<?= (int) $notification['id'] ?>"
-                            >
+                        if ($isDisplayOnly) {
+                            $notificationClass .= ' display-only';
+                        }
+                        ?>
 
-                            <input
-                                type="hidden"
-                                name="return_to"
-                                value="<?= htmlspecialchars($accountWidgetCurrentPage, ENT_QUOTES, 'UTF-8') ?>"
-                            >
+                        <?php if ($isDisplayOnly): ?>
 
-                            <button
-                                type="submit"
-                                class="notification-item <?= empty($notification['is_read']) ? 'unread' : '' ?>"
-                                style="width:100%;border:0;text-align:left;cursor:pointer;"
-                            >
+                            <!-- NEW HIRE: DISPLAY ONLY, NOT CLICKABLE -->
+                            <div class="<?= htmlspecialchars($notificationClass, ENT_QUOTES, 'UTF-8') ?>">
+
                                 <div class="notification-item-title">
                                     <?= htmlspecialchars(
-                                        (string) $notification['title'],
+                                        (string) ($notification['title'] ?? ''),
                                         ENT_QUOTES,
                                         'UTF-8'
                                     ) ?>
@@ -585,7 +586,7 @@ if (strpos($accountWidgetCurrentPage, '/mcdonalds_hr_payroll/') !== 0) {
 
                                 <div class="notification-item-message">
                                     <?= htmlspecialchars(
-                                        (string) $notification['message'],
+                                        (string) ($notification['message'] ?? ''),
                                         ENT_QUOTES,
                                         'UTF-8'
                                     ) ?>
@@ -598,8 +599,76 @@ if (strpos($accountWidgetCurrentPage, '/mcdonalds_hr_payroll/') !== 0) {
                                         'UTF-8'
                                     ) ?>
                                 </div>
-                            </button>
-                        </form>
+
+                            </div>
+
+                        <?php else: ?>
+
+                            <!-- OTHER NOTIFICATIONS: ORIGINAL CLICK BEHAVIOR -->
+                            <form
+                                method="POST"
+                                action="/mcdonalds_hr_payroll/includes/notification_action.php"
+                            >
+                                <input
+                                    type="hidden"
+                                    name="csrf_token"
+                                    value="<?= htmlspecialchars(csrf_token(), ENT_QUOTES, 'UTF-8') ?>"
+                                >
+
+                                <input
+                                    type="hidden"
+                                    name="action"
+                                    value="open"
+                                >
+
+                                <input
+                                    type="hidden"
+                                    name="notification_id"
+                                    value="<?= (int) ($notification['id'] ?? 0) ?>"
+                                >
+
+                                <input
+                                    type="hidden"
+                                    name="return_to"
+                                    value="<?= htmlspecialchars($accountWidgetCurrentPage, ENT_QUOTES, 'UTF-8') ?>"
+                                >
+
+                                <button
+                                    type="submit"
+                                    class="<?= htmlspecialchars($notificationClass, ENT_QUOTES, 'UTF-8') ?>"
+                                    style="width:100%;border:0;text-align:left;cursor:pointer;"
+                                >
+                                    <div class="notification-item-title">
+                                        <?= htmlspecialchars(
+                                            (string) ($notification['title'] ?? ''),
+                                            ENT_QUOTES,
+                                            'UTF-8'
+                                        ) ?>
+
+                                        <?php if (empty($notification['is_read'])): ?>
+                                            <span class="notification-new">NEW</span>
+                                        <?php endif; ?>
+                                    </div>
+
+                                    <div class="notification-item-message">
+                                        <?= htmlspecialchars(
+                                            (string) ($notification['message'] ?? ''),
+                                            ENT_QUOTES,
+                                            'UTF-8'
+                                        ) ?>
+                                    </div>
+
+                                    <div class="notification-item-date">
+                                        <?= htmlspecialchars(
+                                            (string) ($notification['created_at'] ?? ''),
+                                            ENT_QUOTES,
+                                            'UTF-8'
+                                        ) ?>
+                                    </div>
+                                </button>
+                            </form>
+
+                        <?php endif; ?>
 
                     <?php endforeach; ?>
 
@@ -615,7 +684,6 @@ if (strpos($accountWidgetCurrentPage, '/mcdonalds_hr_payroll/') !== 0) {
         </div>
     </div>
 
-    <!-- PROFILE ICON -->
     <button
         type="button"
         class="account-top-trigger"
@@ -640,7 +708,6 @@ if (strpos($accountWidgetCurrentPage, '/mcdonalds_hr_payroll/') !== 0) {
 
 </div>
 
-<!-- ACCOUNT INFORMATION DIALOG -->
 <div
     class="account-info-dialog"
     id="accountInfoDialog"
@@ -782,7 +849,6 @@ if (strpos($accountWidgetCurrentPage, '/mcdonalds_hr_payroll/') !== 0) {
 document.addEventListener('DOMContentLoaded', function () {
     'use strict';
 
-    // Keep the shared account controls in the top-right area on every module.
     const accountControls = document.querySelector('.account-inline-controls');
     const accountTopbar = document.querySelector(
         'header.topbar, header.dh-topbar, .recruitment-header, .mr-header'
@@ -795,7 +861,6 @@ document.addEventListener('DOMContentLoaded', function () {
         accountTopbar.appendChild(accountTopbarArea);
     }
 
-    // NOTIFICATION DROPDOWN
     const notificationBell = document.getElementById('notificationBell');
     const notificationDropdown = document.getElementById('notificationDropdown');
 
@@ -830,7 +895,6 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-    // ACCOUNT PROFILE DIALOG
     const accountInfoTrigger = document.getElementById('accountInfoTrigger');
     const accountInfoDialog = document.getElementById('accountInfoDialog');
     const accountInfoClose = document.getElementById('accountInfoClose');
@@ -855,7 +919,6 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-    // CLOSE WITH ESCAPE KEY
     document.addEventListener('keydown', function (event) {
         if (event.key === 'Escape') {
             if (notificationDropdown) {

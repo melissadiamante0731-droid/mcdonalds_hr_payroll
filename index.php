@@ -1,36 +1,412 @@
 <?php
+declare(strict_types=1);
+
 require_once __DIR__ . '/includes/auth.php';
+date_default_timezone_set('Asia/Manila');
 
 if (current_user()) {
     header('Location: dashboard.php');
     exit;
 }
 
-$view = ($_GET['view'] ?? 'login') === 'signup'
-    ? 'signup'
-    : 'login';
-
+$view = ($_GET['view'] ?? 'login') === 'signup' ? 'signup' : 'login';
 $errors = [];
 $fullName = '';
 $email = '';
 $selectedOpening = '';
-
+$otpPending = !empty($_SESSION['applicant_signup_email']);
+$pendingEmail = (string)($_SESSION['applicant_signup_email'] ?? '');
 $googleLoginError = (string)($_SESSION['google_login_error'] ?? '');
 unset($_SESSION['google_login_error']);
 
+function applicant_signup_ensure_table(PDO $pdo): void
+{
+    $pdo->exec("CREATE TABLE IF NOT EXISTS applicant_signup_verifications (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        full_name VARCHAR(150) NOT NULL,
+        email VARCHAR(150) NOT NULL,
+        password_hash VARCHAR(255) NOT NULL,
+        job_opening_id INT NOT NULL,
+        otp_hash VARCHAR(255) NOT NULL,
+        expires_at DATETIME NOT NULL,
+        resend_after DATETIME NOT NULL,
+        attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_applicant_signup_email (email),
+        KEY idx_applicant_signup_expiry (expires_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+}
+
+function applicant_smtp_read($socket): string
+{
+    $response = '';
+
+    while (($line = fgets($socket, 515)) !== false) {
+        $response .= $line;
+
+        if (strlen($line) < 4 || $line[3] === ' ') {
+            break;
+        }
+    }
+
+    if ($response === '' || !preg_match('/^[23]/', $response)) {
+        throw new RuntimeException('Email service did not accept the request. Please try again later.');
+    }
+
+    return $response;
+}
+
+function applicant_smtp_command($socket, string $command): string
+{
+    fwrite($socket, $command . "\r\n");
+    return applicant_smtp_read($socket);
+}
+
+function applicant_send_otp_email(string $to, string $name, string $otp): void
+{
+    if (!defined('MFA_SENDER_EMAIL')) {
+        define('MFA_SENDER_EMAIL', 'ysahbase@gmail.com');
+    }
+
+    if (!defined('MFA_SENDER_NAME')) {
+        define('MFA_SENDER_NAME', "McDonald's San Pedro Bayan");
+    }
+
+    if (!defined('MFA_SMTP_HOST')) {
+        define('MFA_SMTP_HOST', 'smtp.gmail.com');
+    }
+
+    if (!defined('MFA_SMTP_PORT')) {
+        define('MFA_SMTP_PORT', 587);
+    }
+
+    require_once __DIR__ . '/config/mail.php';
+
+    if (!defined('MFA_SMTP_PASSWORD') || trim((string)MFA_SMTP_PASSWORD) === '') {
+        throw new RuntimeException('Email verification is not configured. Please contact the administrator.');
+    }
+
+    $host = defined('MFA_SMTP_HOST') ? MFA_SMTP_HOST : 'smtp.gmail.com';
+    $port = defined('MFA_SMTP_PORT') ? (int)MFA_SMTP_PORT : 587;
+    $from = defined('MFA_SENDER_EMAIL') ? MFA_SENDER_EMAIL : '';
+    $senderName = defined('MFA_SENDER_NAME') ? MFA_SENDER_NAME : "McDonald's San Pedro Bayan";
+
+    if ($from === '') {
+        throw new RuntimeException('Email sender is not configured. Please contact the administrator.');
+    }
+
+    $socket = stream_socket_client(
+        'tcp://' . $host . ':' . $port,
+        $errno,
+        $errstr,
+        15,
+        STREAM_CLIENT_CONNECT
+    );
+
+    if (!$socket) {
+        error_log('Applicant signup SMTP connection failed: ' . $errstr . ' (' . $errno . ')');
+        throw new RuntimeException('Unable to send the verification email. Please try again later.');
+    }
+
+    stream_set_timeout($socket, 15);
+
+    try {
+        applicant_smtp_read($socket);
+        applicant_smtp_command($socket, 'EHLO localhost');
+        applicant_smtp_command($socket, 'STARTTLS');
+
+        if (!stream_socket_enable_crypto($socket, true, STREAM_CRYPTO_METHOD_TLS_CLIENT)) {
+            throw new RuntimeException('Could not secure the email connection.');
+        }
+
+        applicant_smtp_command($socket, 'EHLO localhost');
+        applicant_smtp_command($socket, 'AUTH LOGIN');
+        applicant_smtp_command($socket, base64_encode($from));
+        applicant_smtp_command(
+            $socket,
+            base64_encode(str_replace(' ', '', (string)MFA_SMTP_PASSWORD))
+        );
+
+        applicant_smtp_command($socket, 'MAIL FROM:<' . $from . '>');
+        applicant_smtp_command($socket, 'RCPT TO:<' . $to . '>');
+        applicant_smtp_command($socket, 'DATA');
+
+        $safeName = '=?UTF-8?B?' . base64_encode($senderName) . '?=';
+        $subject = 'Verify your applicant account - McDonald\'s San Pedro Bayan';
+
+        $body = "Hello " . $name . ",\r\n\r\n";
+        $body .= "Your email verification code is: " . $otp . "\r\n\r\n";
+        $body .= "This code expires in 5 minutes. If you did not request this, you may ignore this email.\r\n\r\n";
+        $body .= "McDonald's San Pedro Bayan HR Team";
+
+        $headers = "From: " . $safeName . " <" . $from . ">\r\n";
+        $headers .= "To: <" . $to . ">\r\n";
+        $headers .= "Subject: =?UTF-8?B?" . base64_encode($subject) . "?=\r\n";
+        $headers .= "MIME-Version: 1.0\r\n";
+        $headers .= "Content-Type: text/plain; charset=UTF-8\r\n";
+
+        $message = $headers . "\r\n" . $body;
+        $message = preg_replace('/(?m)^\./', '..', $message) ?? $message;
+
+        fwrite($socket, $message . "\r\n.\r\n");
+        applicant_smtp_read($socket);
+        applicant_smtp_command($socket, 'QUIT');
+    } finally {
+        fclose($socket);
+    }
+}
+
+function applicant_start_signup(
+    PDO $pdo,
+    string $fullName,
+    string $email,
+    string $password,
+    int $openingId
+): void {
+    applicant_signup_ensure_table($pdo);
+
+    $opening = $pdo->prepare("
+        SELECT o.id
+        FROM job_openings o
+        JOIN positions p ON p.id = o.position_id
+        JOIN departments d ON d.id = p.department_id
+        WHERE o.id = ?
+          AND o.is_open = 1
+          AND d.is_active = 1
+        LIMIT 1
+    ");
+
+    $opening->execute([$openingId]);
+
+    if (!$opening->fetchColumn()) {
+        throw new RuntimeException('This position is no longer open. Choose another.');
+    }
+
+    $exists = $pdo->prepare('SELECT id FROM users WHERE email = ? LIMIT 1');
+    $exists->execute([$email]);
+
+    if ($exists->fetchColumn()) {
+        throw new RuntimeException('An account with this email already exists.');
+    }
+
+    $otp = (string)random_int(100000, 999999);
+    $hash = password_hash($otp, PASSWORD_DEFAULT);
+    $passwordHash = password_hash($password, PASSWORD_DEFAULT);
+
+    $stmt = $pdo->prepare("
+        INSERT INTO applicant_signup_verifications
+            (full_name, email, password_hash, job_opening_id, otp_hash, expires_at, resend_after, attempts, created_at)
+        VALUES
+            (?, ?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 5 MINUTE), DATE_ADD(NOW(), INTERVAL 30 SECOND), 0, NOW())
+        ON DUPLICATE KEY UPDATE
+            full_name = VALUES(full_name),
+            password_hash = VALUES(password_hash),
+            job_opening_id = VALUES(job_opening_id),
+            otp_hash = VALUES(otp_hash),
+            expires_at = VALUES(expires_at),
+            resend_after = VALUES(resend_after),
+            attempts = 0,
+            created_at = NOW()
+    ");
+
+    $stmt->execute([
+        $fullName,
+        $email,
+        $passwordHash,
+        $openingId,
+        $hash
+    ]);
+
+    try {
+        applicant_send_otp_email($email, $fullName, $otp);
+    } catch (Throwable $e) {
+        $delete = $pdo->prepare('DELETE FROM applicant_signup_verifications WHERE email = ?');
+        $delete->execute([$email]);
+        throw $e;
+    }
+
+    $_SESSION['applicant_signup_email'] = $email;
+}
+
+function applicant_verify_signup(PDO $pdo, string $email, string $otp): void
+{
+    applicant_signup_ensure_table($pdo);
+
+    $pdo->beginTransaction();
+
+    try {
+        $stmt = $pdo->prepare("
+            SELECT *
+            FROM applicant_signup_verifications
+            WHERE email = ?
+            LIMIT 1
+            FOR UPDATE
+        ");
+
+        $stmt->execute([$email]);
+        $pending = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if (!$pending) {
+            throw new RuntimeException('No pending registration was found. Please sign up again.');
+        }
+
+        if (strtotime((string)$pending['expires_at']) < time()) {
+            throw new RuntimeException('Your verification code expired. Please sign up again to receive a new code.');
+        }
+
+        if ((int)$pending['attempts'] >= 5) {
+            throw new RuntimeException('Too many incorrect codes. Please start registration again.');
+        }
+
+        if (!preg_match('/^[0-9]{6}$/', $otp) || !password_verify($otp, (string)$pending['otp_hash'])) {
+            $pdo->prepare("
+                UPDATE applicant_signup_verifications
+                SET attempts = attempts + 1
+                WHERE id = ?
+            ")->execute([(int)$pending['id']]);
+
+            $pdo->commit();
+
+            throw new RuntimeException('Incorrect verification code. Please check your email and try again.');
+        }
+
+        $roleStmt = $pdo->prepare("
+            SELECT id
+            FROM roles
+            WHERE role_name = 'applicant'
+            LIMIT 1
+        ");
+
+        $roleStmt->execute();
+        $roleId = (int)$roleStmt->fetchColumn();
+
+        if ($roleId <= 0) {
+            throw new RuntimeException('Applicant role is not configured.');
+        }
+
+        $duplicate = $pdo->prepare('SELECT id FROM users WHERE email = ? LIMIT 1');
+        $duplicate->execute([$email]);
+
+        if ($duplicate->fetchColumn()) {
+            throw new RuntimeException('An account with this email already exists. Please log in.');
+        }
+
+        $createUser = $pdo->prepare("
+            INSERT INTO users
+                (full_name, email, password_hash, role_id, is_active, created_at)
+            VALUES
+                (?, ?, ?, ?, 1, NOW())
+        ");
+
+        $createUser->execute([
+            $pending['full_name'],
+            $email,
+            $pending['password_hash'],
+            $roleId
+        ]);
+
+        $userId = (int)$pdo->lastInsertId();
+
+        $openingStmt = $pdo->prepare("
+            SELECT p.position_name
+            FROM job_openings o
+            JOIN positions p ON p.id = o.position_id
+            JOIN departments d ON d.id = p.department_id
+            WHERE o.id = ?
+              AND o.is_open = 1
+              AND d.is_active = 1
+            LIMIT 1
+        ");
+
+        $openingStmt->execute([(int)$pending['job_opening_id']]);
+        $positionName = $openingStmt->fetchColumn();
+
+        if (!$positionName) {
+            throw new RuntimeException('The selected job opening is no longer available. Please register again.');
+        }
+
+        $application = $pdo->prepare("
+            INSERT INTO job_applications
+                (user_id, job_opening_id, position_applied, application_status, applied_at)
+            VALUES
+                (?, ?, ?, 'submitted', NOW())
+        ");
+
+        $application->execute([
+            $userId,
+            (int)$pending['job_opening_id'],
+            $positionName
+        ]);
+
+        $applicationId = (int)$pdo->lastInsertId();
+
+        $hrUsers = $pdo->prepare("
+            SELECT u.id
+            FROM users u
+            INNER JOIN roles r ON r.id = u.role_id
+            WHERE r.role_name = 'hr_officer'
+              AND u.is_active = 1
+              AND (u.deleted_at IS NULL OR u.deleted_at = '0000-00-00 00:00:00')
+        ");
+
+        $hrUsers->execute();
+        $hrIds = $hrUsers->fetchAll(PDO::FETCH_COLUMN);
+
+        if ($hrIds) {
+            $notify = $pdo->prepare("
+                INSERT INTO notifications
+                    (user_id, title, message, type, related_type, related_id, link, is_read, created_at)
+                VALUES
+                    (?, ?, ?, ?, ?, ?, ?, 0, NOW())
+            ");
+
+            $applicantName = (string)$pending['full_name'];
+            $notificationTitle = 'New Job Application';
+            $notificationMessage = $applicantName . ' submitted an application for ' . $positionName . '.';
+
+            foreach ($hrIds as $hrId) {
+                $notify->execute([
+                    (int)$hrId,
+                    $notificationTitle,
+                    $notificationMessage,
+                    'recruitment',
+                    'job_application',
+                    $applicationId,
+                    'pages/recruitment.php'
+                ]);
+            }
+        }
+
+        $pdo->prepare("
+            DELETE FROM applicant_signup_verifications
+            WHERE id = ?
+        ")->execute([(int)$pending['id']]);
+
+        $pdo->commit();
+
+        unset($_SESSION['applicant_signup_email']);
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+
+        throw $e;
+    }
+}
+
 try {
-    $stmt = $pdo->query(
-        "SELECT
+    $stmt = $pdo->query("
+        SELECT
             o.id,
             p.position_name,
             d.department_name
-         FROM job_openings o
-         JOIN positions p ON p.id = o.position_id
-         JOIN departments d ON d.id = p.department_id
-         WHERE o.is_open = 1
-           AND d.is_active = 1
-         ORDER BY d.department_name, p.position_name"
-    );
+        FROM job_openings o
+        JOIN positions p ON p.id = o.position_id
+        JOIN departments d ON d.id = p.department_id
+        WHERE o.is_open = 1
+          AND d.is_active = 1
+        ORDER BY d.department_name, p.position_name
+    ");
 
     $openings = $stmt->fetchAll(PDO::FETCH_ASSOC);
 } catch (Throwable $e) {
@@ -38,21 +414,22 @@ try {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-
     $action = (string)($_POST['action'] ?? '');
 
-    $view = $action === 'signup' ? 'signup' : 'login';
+    $view = in_array(
+        $action,
+        ['signup', 'verify_signup', 'resend_signup_otp'],
+        true
+    ) ? 'signup' : 'login';
 
     $email = strtolower(trim(
-        (string)($_POST['email'] ?? '')
+        (string)($_POST['email'] ?? $_SESSION['applicant_signup_email'] ?? '')
     ));
 
     if (!valid_csrf()) {
-
         $errors[] = 'Invalid request. Refresh the page.';
 
     } elseif ($action === 'login') {
-
         $password = (string)($_POST['password'] ?? '');
 
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -64,24 +441,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if (!$errors) {
-
             try {
-
-                $stmt = $pdo->prepare(
-                    'SELECT
+                $stmt = $pdo->prepare("
+                    SELECT
                         u.id,
                         u.email,
                         u.password_hash,
                         u.is_active,
                         r.role_name
-                     FROM users u
-                     JOIN roles r ON r.id = u.role_id
-                     WHERE u.email = ?
-                     LIMIT 1'
-                );
+                    FROM users u
+                    JOIN roles r ON r.id = u.role_id
+                    WHERE u.email = ?
+                    LIMIT 1
+                ");
 
                 $stmt->execute([$email]);
-
                 $account = $stmt->fetch(PDO::FETCH_ASSOC);
 
                 if (
@@ -89,91 +463,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     !password_verify($password, $account['password_hash'])
                 ) {
                     $errors[] = 'Incorrect email or password.';
+
                 } elseif ((int)$account['is_active'] !== 1) {
                     $errors[] = 'This account is inactive. Contact the administrator.';
+
                 } else {
+                    sign_in((int)$account['id']);
 
-                    $userId = (int)$account['id'];
-                    $role = (string)$account['role_name'];
-
-                    /*
-                     * GMAIL OTP MFA
-                     *
-                     * MFA is required for:
-                     * Administrator
-                     * Department Manager
-                     * HR Officer
-                     * Payroll Officer
-                     *
-                     * Other roles continue with the normal login flow.
-                     */
-
-                    $mfaRequiredRoles = [
-                        'administrator',
-                        'department_manager',
-                        'hr_officer',
-                        'payroll_officer'
-                    ];
-
-                    if (in_array($role, $mfaRequiredRoles, true)) {
-
-                        sign_in($userId);
-
-                        $_SESSION['mfa_pending_user_id'] = $userId;
-
-                        unset(
-                            $_SESSION['user_id'],
-                            $_SESSION['mfa_verified'],
-                            $_SESSION['mfa_verified_at']
-                        );
-
-                        session_regenerate_id(true);
-
-                        header('Location: mfa.php');
-                        exit;
-
-                    } else {
-
-                        mfa_complete_login($userId);
-
+                    // APPLICANT ONLY: direct dashboard access.
+                    // ALL OTHER ROLES: MFA verification required.
+                    if ((string)$account['role_name'] === 'applicant') {
                         header('Location: dashboard.php');
-                        exit;
+                    } else {
+                        header('Location: mfa.php');
                     }
+
+                    exit;
                 }
 
             } catch (Throwable $e) {
-                error_log('Login Error: ' . $e->getMessage());
+                error_log('Login error: ' . $e->getMessage());
                 $errors[] = 'Unable to sign in. Please try again.';
             }
         }
 
     } elseif ($action === 'signup') {
-
-        $fullName = trim(
-            (string)($_POST['full_name'] ?? '')
-        );
-
+        $fullName = trim((string)($_POST['full_name'] ?? ''));
         $password = (string)($_POST['password'] ?? '');
-
         $confirm = (string)($_POST['confirm_password'] ?? '');
-
         $selectedOpening = (string)($_POST['job_opening_id'] ?? '');
 
-        $openingId = filter_var(
-            $selectedOpening,
-            FILTER_VALIDATE_INT
-        );
-
-        // VALIDATION
+        $openingId = filter_var($selectedOpening, FILTER_VALIDATE_INT);
 
         if (strlen($fullName) < 2 || strlen($fullName) > 150) {
             $errors[] = 'Enter a valid full name.';
         }
 
-        if (
-            !filter_var($email, FILTER_VALIDATE_EMAIL) ||
-            strlen($email) > 150
-        ) {
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 150) {
             $errors[] = 'Enter a valid email address.';
         }
 
@@ -189,8 +515,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             !preg_match('/[0-9]/', $password) ||
             !preg_match('/[^A-Za-z0-9]/', $password)
         ) {
-            $errors[] =
-                'Use 12-72 password characters with uppercase, lowercase, number and symbol.';
+            $errors[] = 'Use 12-72 password characters with uppercase, lowercase, number and symbol.';
         }
 
         if ($password !== $confirm) {
@@ -198,115 +523,116 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if (!$errors) {
-
             try {
-
-                $pdo->beginTransaction();
-
-                // CHECK IF POSITION IS STILL OPEN
-
-                $stmt = $pdo->prepare(
-                    'SELECT p.position_name
-                     FROM job_openings o
-                     JOIN positions p ON p.id = o.position_id
-                     JOIN departments d ON d.id = p.department_id
-                     WHERE o.id = ?
-                       AND o.is_open = 1
-                       AND d.is_active = 1
-                     FOR UPDATE'
-                );
-
-                $stmt->execute([(int)$openingId]);
-
-                $position = $stmt->fetchColumn();
-
-                if (!$position) {
-                    throw new RuntimeException(
-                        'This position is no longer open. Choose another.'
-                    );
-                }
-
-                // CHECK DUPLICATE EMAIL
-
-                $stmt = $pdo->prepare(
-                    'SELECT id FROM users WHERE email = ? LIMIT 1'
-                );
-
-                $stmt->execute([$email]);
-
-                if ($stmt->fetch()) {
-                    throw new RuntimeException(
-                        'An account with this email already exists.'
-                    );
-                }
-
-                // GET APPLICANT ROLE
-
-                $stmt = $pdo->prepare(
-                    "SELECT id FROM roles WHERE role_name = 'applicant' LIMIT 1"
-                );
-
-                $stmt->execute();
-
-                $roleId = $stmt->fetchColumn();
-
-                if (!$roleId) {
-                    throw new RuntimeException(
-                        'Applicant role is not configured.'
-                    );
-                }
-
-                // CREATE USER ACCOUNT
-
-                $passwordHash = password_hash(
-                    $password,
-                    PASSWORD_DEFAULT
-                );
-
-                $stmt = $pdo->prepare(
-                    'INSERT INTO users
-                        (email, password_hash, role_id, is_active, created_at)
-                     VALUES (?, ?, ?, 1, NOW())'
-                );
-
-                $stmt->execute([
-                    $email,
-                    $passwordHash,
-                    (int)$roleId
-                ]);
-
-                $userId = (int)$pdo->lastInsertId();
-
-                // CREATE APPLICANT RECORD
-
-                $stmt = $pdo->prepare(
-                    'INSERT INTO applicants
-                        (user_id, full_name, email, job_opening_id, application_status, created_at)
-                     VALUES (?, ?, ?, ?, ?, NOW())'
-                );
-
-                $stmt->execute([
-                    $userId,
+                applicant_start_signup(
+                    $pdo,
                     $fullName,
                     $email,
-                    (int)$openingId,
-                    'Pending'
-                ]);
+                    $password,
+                    (int)$openingId
+                );
 
-                $pdo->commit();
+                $otpPending = true;
+                $pendingEmail = $email;
+                $successMessage = 'A verification code has been sent to your email.';
+
+            } catch (Throwable $e) {
+                $errors[] = $e instanceof RuntimeException
+                    ? $e->getMessage()
+                    : 'Unable to start registration. Please try again.';
+
+                error_log('Applicant signup: ' . $e->getMessage());
+            }
+        }
+
+    } elseif ($action === 'verify_signup') {
+        $otp = trim((string)($_POST['otp'] ?? ''));
+        $pendingEmail = (string)($_SESSION['applicant_signup_email'] ?? '');
+
+        if ($pendingEmail === '') {
+            $errors[] = 'Your registration session expired. Please sign up again.';
+
+        } else {
+            try {
+                applicant_verify_signup($pdo, $pendingEmail, $otp);
 
                 header('Location: index.php?registered=1');
                 exit;
 
             } catch (Throwable $e) {
-
-                if ($pdo->inTransaction()) {
-                    $pdo->rollBack();
-                }
-
                 $errors[] = $e instanceof RuntimeException
                     ? $e->getMessage()
-                    : 'Unable to create your account. Please try again.';
+                    : 'Unable to verify your email. Please try again.';
+
+                error_log('Applicant verification: ' . $e->getMessage());
+                $otpPending = true;
+            }
+        }
+
+    } elseif ($action === 'resend_signup_otp') {
+        $pendingEmail = (string)($_SESSION['applicant_signup_email'] ?? '');
+
+        if ($pendingEmail === '') {
+            $errors[] = 'Your registration session expired. Please sign up again.';
+
+        } else {
+            try {
+                applicant_signup_ensure_table($pdo);
+
+                $stmt = $pdo->prepare("
+                    SELECT
+                        full_name,
+                        email,
+                        password_hash,
+                        job_opening_id,
+                        resend_after
+                    FROM applicant_signup_verifications
+                    WHERE email = ?
+                    LIMIT 1
+                ");
+
+                $stmt->execute([$pendingEmail]);
+                $pending = $stmt->fetch(PDO::FETCH_ASSOC);
+
+                if (!$pending) {
+                    throw new RuntimeException('No pending registration was found. Please sign up again.');
+                }
+
+                if (strtotime((string)$pending['resend_after']) > time()) {
+                    throw new RuntimeException('Please wait 30 seconds before requesting another code.');
+                }
+
+                $otp = (string)random_int(100000, 999999);
+                $hash = password_hash($otp, PASSWORD_DEFAULT);
+
+                $update = $pdo->prepare("
+                    UPDATE applicant_signup_verifications
+                    SET
+                        otp_hash = ?,
+                        expires_at = DATE_ADD(NOW(), INTERVAL 5 MINUTE),
+                        resend_after = DATE_ADD(NOW(), INTERVAL 30 SECOND),
+                        attempts = 0
+                    WHERE email = ?
+                ");
+
+                $update->execute([$hash, $pendingEmail]);
+
+                applicant_send_otp_email(
+                    $pendingEmail,
+                    (string)$pending['full_name'],
+                    $otp
+                );
+
+                $successMessage = 'A new verification code has been sent.';
+                $otpPending = true;
+
+            } catch (Throwable $e) {
+                $errors[] = $e instanceof RuntimeException
+                    ? $e->getMessage()
+                    : 'Unable to resend the verification code.';
+
+                error_log('Applicant OTP resend: ' . $e->getMessage());
+                $otpPending = true;
             }
         }
     }
@@ -316,11 +642,13 @@ if (isset($_GET['registered'])) {
     $view = 'login';
 }
 
+if (isset($_GET['registered'])) {
+    $successMessage = 'Your email is verified and your Applicant account has been created. You may now log in.';
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
-
     <meta charset="UTF-8">
 
     <meta
@@ -331,7 +659,6 @@ if (isset($_GET['registered'])) {
     <title>McDonald's San Pedro Bayan | HR &amp; Payroll</title>
 
     <style>
-
         :root {
             --mc-red: #DA291C;
             --mc-dark-red: #B51F16;
@@ -732,15 +1059,15 @@ if (isset($_GET['registered'])) {
         .auth-page .success-box {
             margin-bottom: 20px;
             padding: 13px 16px;
-            border: 1px solid #A5D6A7;
+            border: 1px solid #A7D7B2;
+            border-left: 5px solid #278348;
             border-radius: 10px;
-            background: #E8F5E9;
-            color: #2E7D32;
+            background: #EAF7EE;
+            color: #176534;
             font-size: 13px;
         }
 
         @media (max-width: 1050px) {
-
             .auth-page .auth-wrapper {
                 grid-template-columns: 1fr 1fr;
             }
@@ -763,7 +1090,6 @@ if (isset($_GET['registered'])) {
         }
 
         @media (max-width: 760px) {
-
             body.auth-page {
                 padding: 15px;
                 align-items: flex-start;
@@ -802,9 +1128,7 @@ if (isset($_GET['registered'])) {
                 padding: 40px 30px;
             }
         }
-
     </style>
-
 </head>
 
 <body class="auth-page">
@@ -880,6 +1204,12 @@ if (isset($_GET['registered'])) {
                     Your account has been created successfully. You may now log in.
                 </div>
 
+            <?php endif; ?>
+
+            <?php if (!empty($successMessage)): ?>
+                <div class="success-box">
+                    <p><?= escape($successMessage) ?></p>
+                </div>
             <?php endif; ?>
 
             <?php if ($googleLoginError !== '' && $view === 'login'): ?>
@@ -1012,158 +1342,236 @@ if (isset($_GET['registered'])) {
 
             <?php else: ?>
 
-                <form method="POST" action="index.php">
+                <?php if ($otpPending): ?>
 
-                    <input
-                        type="hidden"
-                        name="csrf_token"
-                        value="<?= escape(csrf_token()) ?>"
+                    <h2>Verify Your Email</h2>
+
+                    <p>
+                        We sent a 6-digit verification code to
+                        <strong><?= escape($pendingEmail) ?></strong>.
+                        The code expires in 5 minutes.
+                    </p>
+
+                    <form method="POST" action="index.php">
+
+                        <input
+                            type="hidden"
+                            name="csrf_token"
+                            value="<?= escape(csrf_token()) ?>"
+                        >
+
+                        <input
+                            type="hidden"
+                            name="action"
+                            value="verify_signup"
+                        >
+
+                        <label for="signup_otp">
+                            Email Verification Code
+                        </label>
+
+                        <input
+                            type="text"
+                            id="signup_otp"
+                            name="otp"
+                            inputmode="numeric"
+                            pattern="[0-9]{6}"
+                            maxlength="6"
+                            placeholder="Enter 6-digit code"
+                            autocomplete="one-time-code"
+                            required
+                        >
+
+                        <button type="submit" class="primary-btn">
+                            Verify Email &amp; Create Account
+                        </button>
+
+                    </form>
+
+                    <form
+                        method="POST"
+                        action="index.php"
+                        style="margin-top:12px"
                     >
 
-                    <input
-                        type="hidden"
-                        name="action"
-                        value="signup"
-                    >
+                        <input
+                            type="hidden"
+                            name="csrf_token"
+                            value="<?= escape(csrf_token()) ?>"
+                        >
 
-                    <label for="full_name">
-                        Full Name
-                    </label>
+                        <input
+                            type="hidden"
+                            name="action"
+                            value="resend_signup_otp"
+                        >
 
-                    <input
-                        type="text"
-                        id="full_name"
-                        name="full_name"
-                        value="<?= escape($fullName) ?>"
-                        maxlength="150"
-                        placeholder="Enter full name"
-                        autocomplete="name"
-                        required
-                    >
+                        <button
+                            type="submit"
+                            class="primary-btn"
+                            style="background:#555"
+                        >
+                            Resend Code
+                        </button>
 
-                    <label for="email">
-                        Email Address
-                    </label>
+                    </form>
 
-                    <input
-                        type="email"
-                        id="email"
-                        name="email"
-                        value="<?= escape($email) ?>"
-                        placeholder="Enter your email"
-                        autocomplete="email"
-                        required
-                    >
+                <?php else: ?>
 
-                    <label for="job_opening_id">
-                        Available Position
-                    </label>
+                    <form method="POST" action="index.php">
 
-                    <select
-                        id="job_opening_id"
-                        name="job_opening_id"
-                        required
-                    >
+                        <input
+                            type="hidden"
+                            name="csrf_token"
+                            value="<?= escape(csrf_token()) ?>"
+                        >
 
-                        <option value="">
-                            Select a position
-                        </option>
+                        <input
+                            type="hidden"
+                            name="action"
+                            value="signup"
+                        >
 
-                        <?php foreach ($openings as $opening): ?>
+                        <label for="full_name">
+                            Full Name
+                        </label>
 
-                            <option
-                                value="<?= (int)$opening['id'] ?>"
-                                <?= $selectedOpening == $opening['id'] ? 'selected' : '' ?>
-                            >
-                                <?= escape($opening['position_name']) ?>
-                                -
-                                <?= escape($opening['department_name']) ?>
+                        <input
+                            type="text"
+                            id="full_name"
+                            name="full_name"
+                            value="<?= escape($fullName) ?>"
+                            maxlength="150"
+                            placeholder="Enter full name"
+                            autocomplete="name"
+                            required
+                        >
+
+                        <label for="email">
+                            Email Address
+                        </label>
+
+                        <input
+                            type="email"
+                            id="email"
+                            name="email"
+                            value="<?= escape($email) ?>"
+                            placeholder="Enter your email"
+                            autocomplete="email"
+                            required
+                        >
+
+                        <label for="job_opening_id">
+                            Available Position
+                        </label>
+
+                        <select
+                            id="job_opening_id"
+                            name="job_opening_id"
+                            required
+                        >
+
+                            <option value="">
+                                Select a position
                             </option>
 
-                        <?php endforeach; ?>
+                            <?php foreach ($openings as $opening): ?>
 
-                    </select>
+                                <option
+                                    value="<?= (int)$opening['id'] ?>"
+                                    <?= $selectedOpening == $opening['id'] ? 'selected' : '' ?>
+                                >
+                                    <?= escape($opening['position_name']) ?>
+                                    -
+                                    <?= escape($opening['department_name']) ?>
+                                </option>
 
-                    <label for="password">
-                        Password
-                    </label>
+                            <?php endforeach; ?>
 
-                    <div class="password-field">
+                        </select>
 
-                        <input
-                            type="password"
-                            id="password"
-                            name="password"
-                            placeholder="Create a password"
-                            autocomplete="new-password"
-                            required
-                        >
+                        <label for="password">
+                            Password
+                        </label>
+
+                        <div class="password-field">
+
+                            <input
+                                type="password"
+                                id="password"
+                                name="password"
+                                placeholder="Create a password"
+                                autocomplete="new-password"
+                                required
+                            >
+
+                            <button
+                                type="button"
+                                class="toggle-password"
+                                onclick="togglePassword('password', this)"
+                                aria-label="Show password"
+                            >
+                                <svg
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="2"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                >
+                                    <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/>
+                                    <circle cx="12" cy="12" r="3"/>
+                                </svg>
+                            </button>
+
+                        </div>
+
+                        <label for="confirm_password">
+                            Confirm Password
+                        </label>
+
+                        <div class="password-field">
+
+                            <input
+                                type="password"
+                                id="confirm_password"
+                                name="confirm_password"
+                                placeholder="Confirm your password"
+                                autocomplete="new-password"
+                                required
+                            >
+
+                            <button
+                                type="button"
+                                class="toggle-password"
+                                onclick="togglePassword('confirm_password', this)"
+                                aria-label="Show password"
+                            >
+                                <svg
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="2"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                >
+                                    <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/>
+                                    <circle cx="12" cy="12" r="3"/>
+                                </svg>
+                            </button>
+
+                        </div>
 
                         <button
-                            type="button"
-                            class="toggle-password"
-                            onclick="togglePassword('password', this)"
-                            aria-label="Show password"
+                            type="submit"
+                            class="primary-btn"
                         >
-                            <svg
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                            >
-                                <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/>
-                                <circle cx="12" cy="12" r="3"/>
-                            </svg>
+                            Create Account
                         </button>
 
-                    </div>
+                    </form>
 
-                    <label for="confirm_password">
-                        Confirm Password
-                    </label>
-
-                    <div class="password-field">
-
-                        <input
-                            type="password"
-                            id="confirm_password"
-                            name="confirm_password"
-                            placeholder="Confirm your password"
-                            autocomplete="new-password"
-                            required
-                        >
-
-                        <button
-                            type="button"
-                            class="toggle-password"
-                            onclick="togglePassword('confirm_password', this)"
-                            aria-label="Show password"
-                        >
-                            <svg
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                            >
-                                <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/>
-                                <circle cx="12" cy="12" r="3"/>
-                            </svg>
-                        </button>
-
-                    </div>
-
-                    <button
-                        type="submit"
-                        class="primary-btn"
-                    >
-                        Create Account
-                    </button>
-
-                </form>
+                <?php endif; ?>
 
                 <p class="form-footer">
                     Already have an account?
@@ -1180,9 +1588,7 @@ if (isset($_GET['registered'])) {
     </main>
 
     <script>
-
         function togglePassword(inputId, button) {
-
             const input = document.getElementById(inputId);
 
             if (!input) {
@@ -1197,7 +1603,6 @@ if (isset($_GET['registered'])) {
                 button.setAttribute('aria-label', 'Show password');
             }
         }
-
     </script>
 
 </body>

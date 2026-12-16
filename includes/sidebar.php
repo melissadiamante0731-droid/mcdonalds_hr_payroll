@@ -1,4 +1,3 @@
-
 <?php
 // Role-based navigation.
 // Every module must also enforce its own access rules.
@@ -37,7 +36,6 @@ $navAdmin = $navRole === 'administrator';
 
 $navPayrollFinance = in_array($navRole, [
     'administrator',
-    'hr_officer',
     'payroll_officer',
     'finance_officer'
 ], true);
@@ -82,12 +80,6 @@ if ($navManager) {
     ];
 
     $navItems[] = [
-        'pages/attendance.php',
-        'Shift Management',
-        '▦'
-    ];
-
-    $navItems[] = [
         'pages/manager_leave.php',
         'Leave Requests',
         '▦'
@@ -124,6 +116,12 @@ if ($navEmployee) {
         'pages/leave.php',
         'My Leave',
         '▦'
+    ];
+
+    $navItems[] = [
+        'pages/overtime.php',
+        'My Overtime',
+        '◴'
     ];
 }
 
@@ -266,6 +264,37 @@ $navIsActive = static function (
 };
 ?>
 
+<style>
+/* McDonald's themed logout button */
+#mainSidebar .logout-sidebar {
+    background: #DA291C !important;
+    color: #FFFFFF !important;
+    border: 1px solid #DA291C !important;
+    border-radius: 10px !important;
+    margin: 8px 10px !important;
+    width: calc(100% - 20px) !important;
+    transition: background 0.2s ease, border-color 0.2s ease,
+                transform 0.2s ease !important;
+}
+
+#mainSidebar .logout-sidebar .sidebar-icon,
+#mainSidebar .logout-sidebar .sidebar-text {
+    color: #FFFFFF !important;
+}
+
+#mainSidebar .logout-sidebar:hover {
+    background: #B82016 !important;
+    border-color: #B82016 !important;
+    color: #FFFFFF !important;
+    transform: translateY(-1px);
+}
+
+#mainSidebar .logout-sidebar:focus-visible {
+    outline: 3px solid #FFC72C !important;
+    outline-offset: 3px;
+}
+</style>
+
 <aside class="sidebar theme-<?= escape($navTheme) ?>" id="mainSidebar">
 
     <div class="sidebar-brand">
@@ -350,5 +379,3 @@ $navIsActive = static function (
     </div>
 
 </aside>
-
-<?php require_once __DIR__ . '/logout_modal.php'; ?>

@@ -143,6 +143,12 @@ if (!function_exists('notification_create')) {
             $relatedId = null;
         }
 
+        // New hire notifications are display-only.
+        // They must not redirect to an employee page.
+        if (in_array($type, ['new_hire', 'new-hire'], true)) {
+            $link = null;
+        }
+
         if ($link !== null) {
             $link = trim($link);
             $parts = parse_url($link);

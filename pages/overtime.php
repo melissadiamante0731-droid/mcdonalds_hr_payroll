@@ -1,20 +1,20 @@
-
 <?php
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/notifications.php';
 date_default_timezone_set('Asia/Manila');
 
 $user = require_login();
 $role = (string) $user['role_name'];
 
-$isHR = in_array(
+$isAdmin = $role === 'administrator';
+$isHR = in_array($role, ['administrator', 'hr_officer'], true);
+$isRequester = in_array(
     $role,
-    ['administrator', 'hr_officer'],
+    ['employee', 'payroll_officer', 'department_manager', 'hr_officer'],
     true
 );
 
-$isEmployee = $role === 'employee';
-
-if (!$isHR && !$isEmployee) {
+if (!$isHR && !$isRequester) {
     http_response_code(403);
     exit('403 Forbidden: Overtime access denied.');
 }
@@ -165,7 +165,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if (
             $action === 'request' &&
-            $isEmployee
+            $isRequester
         ) {
 
             $requestedDate = otDate(
@@ -363,13 +363,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ' | ' . $minutes . ' minutes'
             );
 
+            // Route the request to the correct approval level.
+            // HR Officer requests go to Administrator; all other
+            // supported requester roles go to active HR Officers.
+            $recipientRoles = $role === 'hr_officer'
+                ? "'administrator'"
+                : "'hr_officer'";
+            $hrUsersStmt = $pdo->query(
+                "SELECT u.id
+                 FROM users u
+                 INNER JOIN roles r ON r.id = u.role_id
+                 WHERE u.is_active = 1
+                   AND r.role_name IN ($recipientRoles)"
+            );
+            $hrUsers = $hrUsersStmt->fetchAll(PDO::FETCH_COLUMN);
+
+            $employeeName = (string) ($employee['full_name'] ?? 'An employee');
+            foreach ($hrUsers as $hrUserId) {
+                $hrUserId = (int) $hrUserId;
+                if ($hrUserId > 0 && $hrUserId !== $actorId) {
+                    notification_create(
+                        $pdo,
+                        $hrUserId,
+                        'Overtime approval required',
+                        $employeeName . ' submitted an overtime request for ' . $requestedDate . ' (' . otDuration($minutes) . ').',
+                        'overtime',
+                        '/mcdonalds_hr_payroll/pages/overtime.php?status=Pending',
+                        'overtime_request',
+                        $requestId
+                    );
+                }
+            }
+
         // =====================================
         // EMPLOYEE: CANCEL
         // =====================================
 
         } elseif (
             $action === 'cancel' &&
-            $isEmployee
+            $isRequester
         ) {
 
             $requestId = otPositiveId(
@@ -469,10 +501,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     o.deleted_at,
                     o.requested_date,
                     o.requested_minutes,
-                    e.user_id
+                    e.user_id,
+                    requester_role.role_name AS requester_role
                  FROM overtime_requests o
                  JOIN employees e
                      ON e.id = o.employee_id
+                 LEFT JOIN users requester
+                     ON requester.id = e.user_id
+                 LEFT JOIN roles requester_role
+                     ON requester_role.id = requester.role_id
                  WHERE o.id = ?
                  FOR UPDATE'
             );
@@ -490,6 +527,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ) {
                 throw new RuntimeException(
                     'Only active Pending requests may be reviewed.'
+                );
+            }
+
+            $requesterRole = (string) ($item['requester_role'] ?? '');
+            $isHRRequest = $requesterRole === 'hr_officer';
+            $mayReview = $isAdmin
+                ? $isHRRequest
+                : ($role === 'hr_officer' && !$isHRRequest);
+
+            if (!$mayReview) {
+                throw new RuntimeException(
+                    $isAdmin
+                        ? 'Administrator may review HR Officer requests only.'
+                        : 'HR Officer may review Employee, Payroll Officer, and Department Manager requests only.'
                 );
             }
 
@@ -520,6 +571,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'Request #' . $requestId .
                 ' | ' . $decision
             );
+
+            // Tell the employee whether HR approved or rejected the request.
+            $employeeUserId = (int) ($item['user_id'] ?? 0);
+            if ($employeeUserId > 0) {
+                notification_create(
+                    $pdo,
+                    $employeeUserId,
+                    'Overtime request ' . strtolower($decision),
+                    'Your overtime request #' . $requestId . ' for ' . $item['requested_date'] . ' was ' . strtolower($decision) . ($note !== '' ? '. HR note: ' . $note : '.'),
+                    'overtime',
+                    '/mcdonalds_hr_payroll/pages/overtime.php',
+                    'overtime_request',
+                    $requestId
+                );
+            }
 
             $notice =
                 'Overtime request ' .
@@ -687,7 +753,7 @@ unset($_SESSION['overtime_flash']);
 
 $employeeProfile = null;
 
-if ($isEmployee) {
+if ($isRequester) {
 
     $stmt = $pdo->prepare(
         "SELECT
@@ -718,6 +784,8 @@ $baseSql =
         o.*,
         e.full_name,
         e.employee_code,
+        e.user_id,
+        requester_role.role_name AS requester_role,
         d.department_name,
         s.starts_at,
         s.ends_at,
@@ -726,6 +794,10 @@ $baseSql =
      FROM overtime_requests o
      JOIN employees e
          ON e.id = o.employee_id
+     LEFT JOIN users requester
+         ON requester.id = e.user_id
+     LEFT JOIN roles requester_role
+         ON requester_role.id = requester.role_id
      LEFT JOIN departments d
          ON d.id = e.department_id
      LEFT JOIN employee_shifts s
@@ -820,6 +892,41 @@ foreach ($requests as $request) {
     --line: #e3e9e1;
     --muted: #788078;
     --danger: #a03d3d;
+}
+
+/* RESTORED OVERTIME CARDS AND CONTAINERS */
+.dashboard-main .ot-stat,
+.dashboard-main .ot-panel {
+    display: block !important;
+    width: 100%;
+    box-sizing: border-box;
+    background: #ffffff !important;
+    color: #26332a !important;
+    border: 1px solid #e3e9e1 !important;
+    border-radius: 16px !important;
+    padding: 24px !important;
+    box-shadow: 0 4px 14px rgba(35, 55, 38, 0.07) !important;
+}
+
+.dashboard-main .ot-stat {
+    min-height: 115px;
+}
+
+.dashboard-main .ot-panel {
+    margin-bottom: 22px !important;
+}
+
+.dashboard-main .ot-stat *,
+.dashboard-main .ot-panel * {
+    box-sizing: border-box;
+}
+
+.dashboard-main .ot-panel h2 {
+    color: #26332a;
+}
+
+.dashboard-main .ot-intro {
+    color: #788078;
 }
 
 .ot-title {
@@ -1083,6 +1190,11 @@ foreach ($requests as $request) {
     .ot-title h1 {
         font-size: 27px;
     }
+
+    .dashboard-main .ot-stat,
+    .dashboard-main .ot-panel {
+        padding: 18px !important;
+    }
 }
 </style>
 </head>
@@ -1189,7 +1301,7 @@ foreach ($requests as $request) {
              EMPLOYEE REQUEST FORM
         ===================================== -->
 
-        <?php if ($isEmployee): ?>
+        <?php if ($isRequester): ?>
 
             <section class="dashboard-card ot-panel">
 
@@ -1587,7 +1699,11 @@ foreach ($requests as $request) {
                                         <?php if (
                                             $isHR &&
                                             !$archived &&
-                                            $item['status'] === 'Pending'
+                                            $item['status'] === 'Pending' &&
+                                            (
+                                                ($isAdmin && ($item['requester_role'] ?? '') === 'hr_officer') ||
+                                                ($role === 'hr_officer' && ($item['requester_role'] ?? '') !== 'hr_officer')
+                                            )
                                         ): ?>
 
                                             <button
@@ -1613,8 +1729,9 @@ foreach ($requests as $request) {
                                             </button>
 
                                         <?php elseif (
-                                            $isEmployee &&
-                                            $item['status'] === 'Pending'
+                                            $isRequester &&
+                                            $item['status'] === 'Pending' &&
+                                            (int) ($item['user_id'] ?? 0) === (int) $user['id']
                                         ): ?>
 
                                             <button

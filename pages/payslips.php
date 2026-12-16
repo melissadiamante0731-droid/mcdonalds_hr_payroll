@@ -1,4 +1,3 @@
-
 <?php
 require_once __DIR__ . '/../includes/auth.php';
 
@@ -716,21 +715,83 @@ $isDraft = $selected &&
     font-size: 14px;
 }
 
-.slip-card {
-    border: 1px solid #E5E5E5;
-    background: #FFFFFF;
-    border-radius: 15px;
-    padding: 20px;
-    margin: 16px 0;
-    color: #252525;
+/* ==========================================
+   PAYSLIPS - MATCH PAYROLL CARD CONTAINERS
+   McDonald's RED / YELLOW / WHITE DESIGN
+========================================== */
+:root {
+    --slip-red: #DA291C;
+    --slip-red-dark: #B51F16;
+    --slip-yellow: #FFC72C;
+    --slip-yellow-light: #FFF4D6;
+    --slip-charcoal: #252525;
+    --slip-text: #303030;
+    --slip-muted: #777777;
+    --slip-border: #E7E7E7;
+    --slip-background: #F7F7F7;
+    --slip-white: #FFFFFF;
 }
 
+.dashboard-main {
+    color: var(--slip-text);
+    font-size: 15px;
+    line-height: 1.5;
+}
+
+.slip-title {
+    margin: 25px 0 18px;
+}
+
+.slip-title h1 {
+    color: var(--slip-charcoal);
+    font-size: 30px;
+    line-height: 1.3;
+    font-weight: 700;
+}
+
+.slip-muted {
+    color: var(--slip-muted);
+    line-height: 1.6;
+}
+
+/* Main payslip and review containers */
+.slip-card {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    border: 1px solid var(--slip-border) !important;
+    border-radius: 14px !important;
+    background: var(--slip-white) !important;
+    padding: 24px !important;
+    margin: 16px 0 20px !important;
+    color: var(--slip-text);
+    box-shadow: 0 3px 12px rgba(0, 0, 0, .055);
+}
+
+.slip-card h2,
+.slip-card h3 {
+    color: var(--slip-charcoal);
+    font-weight: 700;
+}
+
+/* Payroll period and employee filters */
 .slip-toolbar {
     display: flex;
-    gap: 10px;
+    gap: 12px;
     flex-wrap: wrap;
     align-items: center;
-    margin: 16px 0;
+    box-sizing: border-box;
+    border: 1px solid var(--slip-border);
+    border-radius: 14px;
+    background: var(--slip-white);
+    padding: 18px 22px;
+    margin: 16px 0 20px;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, .045);
+}
+
+.slip-toolbar label {
+    color: var(--slip-charcoal);
+    font-weight: 700;
 }
 
 .slip-toolbar select {
@@ -747,8 +808,8 @@ $isDraft = $selected &&
     border: 0;
     border-radius: 9px;
     padding: 10px 15px;
-    background: #DA291C;
-    color: #FFFFFF;
+    background: var(--slip-red);
+    color: var(--slip-white);
     cursor: pointer;
     font: inherit;
     font-weight: 600;
@@ -756,7 +817,7 @@ $isDraft = $selected &&
 }
 
 .slip-btn:hover {
-    background: #B51F16;
+    background: var(--slip-red-dark);
     transform: translateY(-1px);
 }
 
