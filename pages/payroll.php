@@ -1,4 +1,3 @@
-
 <?php
 require_once __DIR__ . '/../includes/auth.php';
 
@@ -1292,7 +1291,33 @@ body,
 }
 
 .pay-cards .dashboard-card {
+    border: 1px solid var(--pay-border);
     border-top: 4px solid var(--pay-yellow);
+    border-radius: 10px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .035);
+}
+
+/* ACTIONS + FINANCIAL TOTALS CONTAINER */
+.pay-financial-panel {
+    border: 1px solid var(--pay-border);
+    border-radius: 14px;
+    background: var(--pay-white);
+    padding: 18px;
+    margin: 18px 0 28px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, .035);
+}
+
+.pay-financial-panel .pay-actions {
+    margin: 0 0 16px;
+}
+
+.pay-financial-panel .pay-cards {
+    margin: 0;
+}
+
+.pay-financial-panel + .pay-table-scroll,
+.pay-financial-panel + p.pay-muted {
+    margin-top: 0;
 }
 
 .pay-cards strong {
@@ -1628,6 +1653,152 @@ body,
         width: 100%;
     }
 }
+
+/* CONSOLIDATED PAYROLL MODULE NAVIGATION */
+.payroll-module-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 9px;
+    margin: 0 0 22px;
+    padding: 12px;
+    background: #fff;
+    border: 1px solid #e7e7e7;
+    border-radius: 12px;
+}
+.payroll-module-nav a {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 10px 13px;
+    border: 1px solid #e7e7e7;
+    border-radius: 8px;
+    color: #333;
+    background: #fff;
+    text-decoration: none;
+    font-size: 13px;
+    font-weight: 700;
+    transition: .2s ease;
+}
+.payroll-module-nav a:hover,
+.payroll-module-nav a.active {
+    color: #252525;
+    border-color: #ffc72c;
+    background: #fff4d6;
+}
+.payroll-module-nav .nav-icon {
+    color: #b51f18;
+    font-size: 15px;
+}
+@media (max-width: 700px) {
+    .payroll-module-nav {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .payroll-module-nav a {
+        justify-content: flex-start;
+        padding: 10px;
+    }
+}
+
+/* ==========================================
+   PAYROLL CONTAINER SPACING
+========================================== */
+.dashboard-main .pay-section {
+    padding: 22px 24px !important;
+    margin-bottom: 22px;
+    box-sizing: border-box;
+}
+
+.dashboard-main .pay-cards > .dashboard-card {
+    padding: 19px 21px !important;
+    box-sizing: border-box;
+    min-width: 0;
+}
+
+.dashboard-main .pay-table th,
+.dashboard-main .pay-table td {
+    padding: 14px 16px;
+}
+
+.dashboard-main .pay-note {
+    padding: 16px 19px;
+    margin-bottom: 20px;
+    line-height: 1.7;
+    box-sizing: border-box;
+}
+
+.dashboard-main .pay-actions {
+    gap: 14px;
+    margin: 17px 0;
+}
+
+.pay-financial-panel {
+    padding: 22px 24px;
+}
+
+@media (max-width: 720px) {
+    .dashboard-main .pay-section {
+        padding: 17px 15px !important;
+    }
+
+    .dashboard-main .pay-cards > .dashboard-card {
+        padding: 17px !important;
+    }
+
+    .dashboard-main .pay-table th,
+    .dashboard-main .pay-table td {
+        padding: 12px;
+    }
+
+    .dashboard-main .pay-note {
+        padding: 14px;
+    }
+
+    .pay-financial-panel {
+        padding: 16px;
+    }
+}
+
+
+/* ==========================================
+   PAYROLL PERIOD TABLE SIZE
+   Keep summary cards using their normal theme colors.
+========================================== */
+.dashboard-main .pay-periods-section .pay-table {
+    min-width: 960px;
+    font-size: 15px;
+}
+
+.dashboard-main .pay-periods-section .pay-table th {
+    padding: 15px 18px;
+    font-size: 14px;
+    line-height: 1.5;
+    white-space: nowrap;
+}
+
+.dashboard-main .pay-periods-section .pay-table td {
+    padding: 16px 18px;
+    font-size: 15px;
+    line-height: 1.55;
+    vertical-align: middle;
+}
+
+.dashboard-main .pay-periods-section .pay-table td strong,
+.dashboard-main .pay-periods-section .pay-table a {
+    font-size: 15px;
+}
+
+@media (max-width: 720px) {
+    .dashboard-main .pay-periods-section .pay-table th {
+        padding: 13px 15px;
+    }
+
+    .dashboard-main .pay-periods-section .pay-table td {
+        padding: 14px 15px;
+        font-size: 14px;
+    }
+}
+
 </style>
 </head>
 
@@ -1661,6 +1832,33 @@ body,
 
             <span class="role-tag"><?= escape($roleLabel) ?></span>
         </header>
+
+
+        <?php
+        // Keep each module's existing source and business logic intact.
+        $payrollNavItems = [
+            ['payroll.php', 'Payroll', '₱', true],
+            ['pay_settings.php', 'Salary Settings', '⚙', in_array($role, ['administrator', 'hr_officer', 'payroll_officer'], true)],
+            ['payslips.php', 'Payslips', '▤', in_array($role, ['administrator', 'hr_officer', 'payroll_officer', 'finance_officer'], true)],
+            ['payroll_approval.php', 'Payroll Approval', '✓', in_array($role, ['administrator', 'hr_officer', 'payroll_officer'], true)],
+            ['government_contributions.php', 'Government Contributions', '▦', in_array($role, ['administrator', 'payroll_officer'], true)],
+            ['thirteenth_month.php', '13th Month Pay', '₱', in_array($role, ['administrator', 'hr_officer', 'payroll_officer'], true)],
+            ['payroll_payments.php', 'Payroll Payments', '⇄', in_array($role, ['administrator', 'hr_officer', 'payroll_officer', 'finance_officer'], true)],
+            ['reports.php', 'Reports', '▥', in_array($role, ['administrator', 'hr_officer', 'payroll_officer'], true)],
+        ];
+        ?>
+        <nav class="payroll-module-nav" aria-label="Payroll modules">
+            <?php foreach ($payrollNavItems as $payrollNav): ?>
+                <?php if ($payrollNav[3]): ?>
+                    <a href="<?= escape($payrollNav[0]) ?>"
+                       class="<?= $payrollNav[0] === 'payroll.php' ? 'active' : '' ?>"
+                       <?= $payrollNav[0] === 'payroll.php' ? 'aria-current="page"' : '' ?>>
+                        <span class="nav-icon" aria-hidden="true"><?= escape($payrollNav[2]) ?></span>
+                        <span><?= escape($payrollNav[1]) ?></span>
+                    </a>
+                <?php endif; ?>
+            <?php endforeach; ?>
+        </nav>
 
         <div class="pay-heading">
             <div>
@@ -1720,7 +1918,7 @@ body,
         </div>
 
         <!-- PAYROLL PERIODS -->
-        <section class="dashboard-card pay-section">
+        <section class="dashboard-card pay-section pay-periods-section">
 
             <h2>Payroll Periods</h2>
 
@@ -1790,18 +1988,20 @@ body,
                     <?= escape($selected['end_date']) ?>
                 </p>
 
-                <?php if ($selected['status'] === 'Draft'): ?>
-                    <div class="pay-actions">
-                        <button class="pay-button" type="button" id="showDraftConfirm">
-                            Generate / Recalculate Draft
-                        </button>
+                <div class="pay-financial-panel">
 
-                        <a href="pay_settings.php">Manage Salary Settings</a>
-                    </div>
-                <?php endif; ?>
+                    <?php if ($selected['status'] === 'Draft'): ?>
+                        <div class="pay-actions">
+                            <button class="pay-button" type="button" id="showDraftConfirm">
+                                Generate / Recalculate Draft
+                            </button>
 
-                <!-- FINANCIAL SUMMARY -->
-                <div class="pay-cards">
+                            <a href="pay_settings.php">Manage Salary Settings</a>
+                        </div>
+                    <?php endif; ?>
+
+                    <!-- FINANCIAL SUMMARY -->
+                    <div class="pay-cards">
 
                     <div class="dashboard-card">
                         <span class="pay-muted">Total Allowances</span>
@@ -1816,6 +2016,8 @@ body,
                     <div class="dashboard-card">
                         <span class="pay-muted">Preliminary Net Pay</span>
                         <strong><?= payPeso($selected['net_total']) ?></strong>
+                    </div>
+
                     </div>
 
                 </div>

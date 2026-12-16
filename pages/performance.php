@@ -1,6 +1,7 @@
-
 <?php
 require_once __DIR__ . '/../includes/auth.php';
+
+global $pdo;
 
 date_default_timezone_set('Asia/Manila');
 
@@ -733,7 +734,7 @@ $labels = [
 
 <style>
 .pf {
-    color: #2a3d30;
+    color: #252525;
 }
 
 .pf * {
@@ -756,22 +757,24 @@ $labels = [
 .pf h1 {
     font-size: 27px;
     margin: 0 0 6px;
+    color: #252525;
 }
 
 .pf h2 {
     font-size: 17px;
     margin: 0 0 13px;
+    color: #252525;
 }
 
 .pf-muted {
-    color: #728075;
+    color: #777777;
     font-size: 13px;
     line-height: 1.55;
 }
 
 .pf-card {
-    background: #fff;
-    border: 1px solid #e0e9e2;
+    background: #FFFFFF;
+    border: 1px solid #E2E2E2;
     border-radius: 13px;
     padding: 19px;
     margin-bottom: 15px;
@@ -786,51 +789,75 @@ $labels = [
 .pf-stats strong {
     display: block;
     font-size: 23px;
-    color: #54735a;
+    color: #DA291C;
     margin-top: 6px;
 }
 
 .pf-btn {
     display: inline-block;
-    border: 0;
+    border: 1px solid #DA291C;
     border-radius: 8px;
     padding: 11px 14px;
-    background: #65866c;
-    color: white;
+    background: #DA291C;
+    color: #FFFFFF;
     font: inherit;
     font-size: 13px;
     font-weight: 700;
     text-decoration: none;
     cursor: pointer;
+    transition: background .2s ease, border-color .2s ease;
+}
+
+.pf-btn:hover {
+    background: #B51F16;
+    border-color: #B51F16;
+    color: #FFFFFF;
 }
 
 .pf-btn.alt {
-    background: #ebf2ec;
-    color: #416448;
+    background: #FFC72C;
+    border-color: #FFC72C;
+    color: #252525;
+}
+
+.pf-btn.alt:hover {
+    background: #E5AD16;
+    border-color: #E5AD16;
+    color: #252525;
 }
 
 .pf-btn.warn {
-    background: #f6eee1;
-    color: #856335;
+    background: #252525;
+    border-color: #252525;
+    color: #FFFFFF;
+}
+
+.pf-btn.warn:hover {
+    background: #444444;
+    border-color: #444444;
+    color: #FFFFFF;
 }
 
 .pf-alert {
+    border: 1px solid #F0D98D;
     border-radius: 9px;
-    background: #f9f3e7;
-    color: #795c36;
+    background: #FFF8E5;
+    color: #70520A;
     padding: 12px 14px;
     margin-bottom: 15px;
     font-size: 13px;
 }
 
 .pf-alert.error {
-    background: #fbe9e9;
-    color: #913f3f;
+    border-color: #E9B5B0;
+    background: #FCEAE8;
+    color: #9B2118;
 }
 
 .pf-alert.success {
-    background: #e4f0e6;
-    color: #326943;
+    border-color: #E9B5B0;
+    background: #FCEAE8;
+    color: #9B2118;
 }
 
 .pf-form {
@@ -843,6 +870,7 @@ $labels = [
     display: block;
     font-size: 12px;
     font-weight: 700;
+    color: #252525;
     margin-bottom: 5px;
 }
 
@@ -851,11 +879,23 @@ $labels = [
 .pf-field textarea {
     width: 100%;
     padding: 10px;
-    border: 1px solid #d8e3da;
+    border: 1px solid #D5D5D5;
     border-radius: 8px;
-    background: #fff;
+    background: #FFFFFF;
+    color: #252525;
     font: inherit;
     font-size: 13px;
+}
+
+.pf-field input:focus,
+.pf-field select:focus,
+.pf-field textarea:focus,
+.pf-filter input:focus,
+.pf-filter select:focus,
+.pf-dialog textarea:focus {
+    outline: none;
+    border-color: #DA291C;
+    box-shadow: 0 0 0 3px rgba(218, 41, 28, .12);
 }
 
 .pf-span {
@@ -883,38 +923,48 @@ $labels = [
     font-size: 12px;
     text-align: left;
     padding: 12px 10px;
-    border-bottom: 1px solid #edf1ed;
+    border-bottom: 1px solid #EAEAEA;
     vertical-align: top;
 }
 
 .pf-table th {
-    background: #f7faf7;
-    color: #697a6c;
+    background: #252525;
+    color: #FFFFFF;
+    font-weight: 700;
+}
+
+.pf-table tbody tr:hover {
+    background: #FFF9EA;
 }
 
 .pf-pill {
     display: inline-block;
     padding: 5px 9px;
     border-radius: 20px;
-    background: #eaf1eb;
-    color: #466b4d;
+    background: #FCEAE8;
+    color: #B51F16;
     font-size: 11px;
     font-weight: 700;
 }
 
 .pf-pill.Draft {
-    background: #fff2df;
-    color: #805f38;
+    background: #FFF3CF;
+    color: #765400;
 }
 
 .pf-pill.Submitted {
-    background: #e6edf8;
-    color: #41628e;
+    background: #EEEEEE;
+    color: #252525;
+}
+
+.pf-pill.Reviewed {
+    background: #FCEAE8;
+    color: #B51F16;
 }
 
 .pf-pill.NeedsRevision {
-    background: #fbece7;
-    color: #9b5342;
+    background: #FFF3CF;
+    color: #765400;
 }
 
 .pf-filter {
@@ -927,8 +977,10 @@ $labels = [
 .pf-filter input,
 .pf-filter select {
     padding: 10px;
-    border: 1px solid #dbe5dd;
+    border: 1px solid #D5D5D5;
     border-radius: 8px;
+    background: #FFFFFF;
+    color: #252525;
     font: inherit;
     font-size: 13px;
 }
@@ -941,27 +993,35 @@ $labels = [
 
 .pf-details summary {
     cursor: pointer;
-    color: #52745b;
+    color: #DA291C;
     font-weight: 700;
 }
 
+.pf-details summary:hover {
+    color: #B51F16;
+}
+
 .pf-dialog {
-    border: 1px solid #dce7de;
+    border: 1px solid #D5D5D5;
     border-radius: 14px;
     padding: 22px;
     width: min(490px, 94vw);
+    background: #FFFFFF;
+    color: #252525;
 }
 
 .pf-dialog::backdrop {
-    background: rgba(14, 29, 18, .55);
+    background: rgba(20, 20, 20, .6);
 }
 
 .pf-dialog textarea {
     width: 100%;
     min-height: 100px;
     padding: 10px;
-    border: 1px solid #dbe5dd;
+    border: 1px solid #D5D5D5;
     border-radius: 8px;
+    background: #FFFFFF;
+    color: #252525;
     font: inherit;
 }
 
@@ -971,6 +1031,15 @@ $labels = [
     gap: 9px;
     margin-top: 14px;
     flex-wrap: wrap;
+}
+
+.pf-dialog form {
+    margin: 0;
+}
+
+.pf-dialog footer form {
+    display: inline-flex;
+    align-items: center;
 }
 
 @media (max-width: 750px) {

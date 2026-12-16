@@ -13,26 +13,9 @@ $navHR = in_array($navRole, [
     'hr_officer'
 ], true);
 
-$navPayroll = in_array($navRole, [
-    'administrator',
-    'hr_officer',
-    'payroll_officer'
-], true);
-
-$navContributions = in_array($navRole, [
-    'administrator',
-    'payroll_officer'
-], true);
-
-$navPayments = in_array($navRole, [
-    'administrator',
-    'payroll_officer',
-    'hr_officer',
-    'finance_officer'
-], true);
-
 $navEmployee = $navRole === 'employee';
 $navApplicant = $navRole === 'applicant';
+$navManager = $navRole === 'department_manager';
 
 $navBenefits = in_array($navRole, [
     'administrator',
@@ -52,6 +35,13 @@ $navPerformance = in_array($navRole, [
 
 $navAdmin = $navRole === 'administrator';
 
+$navPayrollFinance = in_array($navRole, [
+    'administrator',
+    'hr_officer',
+    'payroll_officer',
+    'finance_officer'
+], true);
+
 $navTheme = 'management';
 
 if ($navEmployee) {
@@ -62,7 +52,65 @@ if ($navEmployee) {
 
 $navItems = [];
 
-$navItems[] = ['dashboard.php', 'Dashboard', '⌂'];
+// DASHBOARD
+if ($navManager) {
+    $navItems[] = [
+        'pages/manager_dashboard.php',
+        'Dashboard',
+        '⌂'
+    ];
+} else {
+    $navItems[] = [
+        'dashboard.php',
+        'Dashboard',
+        '⌂'
+    ];
+}
+
+// DEPARTMENT MANAGER MODULES
+if ($navManager) {
+    $navItems[] = [
+        'pages/manager_employees.php',
+        'My Department Employees',
+        '♟'
+    ];
+
+    $navItems[] = [
+        'pages/manager_attendance.php',
+        'Attendance Monitoring',
+        '◷'
+    ];
+
+    $navItems[] = [
+        'pages/attendance.php',
+        'Shift Management',
+        '▦'
+    ];
+
+    $navItems[] = [
+        'pages/manager_leave.php',
+        'Leave Requests',
+        '▦'
+    ];
+
+    $navItems[] = [
+        'pages/manager_overtime.php',
+        'Overtime Requests',
+        '◴'
+    ];
+
+    $navItems[] = [
+        'pages/performance.php',
+        'Performance Evaluation',
+        '★'
+    ];
+
+    $navItems[] = [
+        'pages/manager_reports.php',
+        'Department Reports',
+        '▥'
+    ];
+}
 
 // EMPLOYEE PERSONAL MODULES
 if ($navEmployee) {
@@ -81,77 +129,139 @@ if ($navEmployee) {
 
 // HR MANAGEMENT MODULES
 if ($navHR) {
-    $navItems[] = ['pages/employees.php', 'Employees', '♟'];
-    $navItems[] = ['pages/departments.php', 'Departments', '▦'];
-    $navItems[] = ['pages/recruitment.php', 'Recruitment', '▤'];
-    $navItems[] = ['pages/attendance.php', 'Attendance', '◷'];
-    $navItems[] = ['pages/leave.php', 'Leave', '▦'];
-    $navItems[] = ['pages/overtime.php', 'Overtime', '◴'];
-}
-
-// PAYROLL MODULES
-if ($navRole === 'administrator' || $navRole === 'payroll_officer') {
-    $navItems[] = ['pages/pay_settings.php', 'Salary Settings', '⚙'];
-}
-
-if ($navPayroll) {
-    $navItems[] = ['pages/payroll.php', 'Payroll', '₱'];
-    $navItems[] = ['pages/thirteenth_month.php', '13th Month Pay', '₱'];
-}
-
-if ($navContributions) {
     $navItems[] = [
-        'pages/government_contributions.php',
-        'Government Contributions',
+        'pages/employees.php',
+        'Employees',
+        '♟'
+    ];
+
+    $navItems[] = [
+        'pages/departments.php',
+        'Departments',
+        '▦'
+    ];
+
+    $navItems[] = [
+        'pages/recruitment.php',
+        'Recruitment',
+        '▤'
+    ];
+
+    $navItems[] = [
+        'pages/attendance.php',
+        'Attendance',
+        '◷'
+    ];
+
+    $navItems[] = [
+        'pages/leave.php',
+        'Leave',
+        '▦'
+    ];
+
+    $navItems[] = [
+        'pages/overtime.php',
+        'Overtime',
+        '◴'
+    ];
+}
+
+// CONSOLIDATED PAYROLL
+if ($navPayrollFinance) {
+    $navItems[] = [
+        'pages/payroll.php',
+        'Payroll',
         '₱'
     ];
 }
 
+// BENEFITS
 if ($navBenefits) {
-    $navItems[] = ['pages/benefits.php', 'Benefits', '✦'];
+    $navItems[] = [
+        'pages/benefits.php',
+        'Benefits',
+        '✦'
+    ];
 }
 
-if ($navPerformance) {
-    $navItems[] = ['pages/performance.php', 'Performance', '★'];
+// PERFORMANCE
+if ($navPerformance && !$navManager) {
+    $navItems[] = [
+        'pages/performance.php',
+        'Performance',
+        '★'
+    ];
 }
 
-if ($navRole !== 'applicant') {
+// EMPLOYEE PAYSLIPS
+if ($navEmployee) {
     $navItems[] = [
         'pages/payslips.php',
-        $navPayroll ? 'Payslips' : 'My Payslips',
+        'My Payslips',
         '₱'
     ];
-}
-
-if ($navPayroll) {
-    $navItems[] = ['pages/payroll_approval.php', 'Payroll Approval', '✓'];
-}
-
-if ($navPayments) {
-    $navItems[] = ['pages/payroll_payments.php', 'Payroll Payments', '₱'];
-}
-
-if ($navPayroll) {
-    $navItems[] = ['pages/reports.php', 'Reports', '▥'];
 }
 
 // ADMINISTRATOR MODULES
 if ($navAdmin) {
-    $navItems[] = ['pages/users.php', 'Users & Roles', '♙'];
-    $navItems[] = ['pages/audit_logs.php', 'Audit Logs', '☷'];
-    $navItems[] = ['pages/system_check.php', 'System Check', '✓'];
-    $navItems[] = ['pages/end_to_end_test.php', 'End-to-End Testing', '✓'];
+    $navItems[] = [
+        'pages/users.php',
+        'Users & Roles',
+        '♙'
+    ];
+
+    $navItems[] = [
+        'pages/audit_logs.php',
+        'Audit Logs',
+        '☷'
+    ];
+
+    $navItems[] = [
+        'pages/system_check.php',
+        'System Check',
+        '✓'
+    ];
+
+    $navItems[] = [
+        'pages/end_to_end_test.php',
+        'End-to-End Testing',
+        '✓'
+    ];
 }
 
 // APPLICANT MODULES
 if ($navApplicant) {
-    $navItems[] = ['pages/recruitment.php', 'My Application', '▤'];
+    $navItems[] = [
+        'pages/recruitment.php',
+        'My Application',
+        '▤'
+    ];
 }
+
+// PAYROLL PAGES
+$navPayrollPages = [
+    'pay_settings.php',
+    'payroll.php',
+    'payslips.php',
+    'payroll_approval.php',
+    'government_contributions.php',
+    'thirteenth_month.php',
+    'payroll_payments.php',
+    'reports.php'
+];
 
 $navIsActive = static function (
     string $path,
     string $currentPage
-): bool {
+) use ($navPayrollPages): bool {
+
+    if (
+        $path === 'pages/payroll.php' &&
+        in_array($currentPage, $navPayrollPages, true)
+    ) {
+        return true;
+    }
+
     return basename($path) === $currentPage;
 };
 ?>
@@ -240,3 +350,5 @@ $navIsActive = static function (
     </div>
 
 </aside>
+
+<?php require_once __DIR__ . '/logout_modal.php'; ?>

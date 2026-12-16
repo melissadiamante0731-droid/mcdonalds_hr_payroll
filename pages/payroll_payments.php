@@ -1,4 +1,3 @@
-
 <?php
 require_once __DIR__ . '/../includes/auth.php';
 date_default_timezone_set('Asia/Manila');
@@ -822,6 +821,14 @@ $roleLabel = ucwords(
     cursor: pointer;
 }
 
+.pm-btn.pm-cutoff-btn {
+    background: #62846a;
+}
+
+.pm-btn.pm-cutoff-btn:hover {
+    background: #53745b;
+}
+
 .pm-btn.alt {
     background: #ecf3ed;
     color: #43684b;
@@ -1168,7 +1175,7 @@ $roleLabel = ucwords(
                 </div>
 
                 <button
-                    class="pm-btn"
+                    class="pm-btn pm-cutoff-btn"
                     type="submit"
                 >
                     View Cutoff

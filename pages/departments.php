@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/auth.php';
 
+global $pdo;
+
 date_default_timezone_set('Asia/Manila');
 header('Cache-Control: private, no-store, max-age=0');
 

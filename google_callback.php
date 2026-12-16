@@ -143,9 +143,13 @@ try {
     }
 
     $stmt = $pdo->prepare(
-        'SELECT id, is_active
-         FROM users
-         WHERE LOWER(email) = ?
+        'SELECT
+            u.id,
+            u.is_active,
+            r.role_name
+         FROM users u
+         LEFT JOIN roles r ON r.id = u.role_id
+         WHERE LOWER(u.email) = ?
          LIMIT 1'
     );
 
@@ -164,9 +168,49 @@ try {
         );
     }
 
-    sign_in((int) $account['id']);
+    $userId = (int) $account['id'];
+    $role = (string) ($account['role_name'] ?? '');
+
+    /*
+     * GMAIL OTP MFA
+     *
+     * MFA is required for:
+     * - Administrator
+     * - Department Manager
+     * - HR Officer
+     * - Payroll Officer
+     *
+     * Other roles continue with the normal login flow.
+     */
+
+    $mfaRequiredRoles = [
+        'administrator',
+        'department_manager',
+        'hr_officer',
+        'payroll_officer'
+    ];
 
     unset($_SESSION['google_login_error']);
+
+    if (in_array($role, $mfaRequiredRoles, true)) {
+
+        sign_in($userId);
+
+        $_SESSION['mfa_pending_user_id'] = $userId;
+
+        unset(
+            $_SESSION['user_id'],
+            $_SESSION['mfa_verified'],
+            $_SESSION['mfa_verified_at']
+        );
+
+        session_regenerate_id(true);
+
+        header('Location: mfa.php');
+        exit;
+    }
+
+    mfa_complete_login($userId);
 
     header('Location: dashboard.php');
     exit;

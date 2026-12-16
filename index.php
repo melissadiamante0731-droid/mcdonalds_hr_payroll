@@ -93,15 +93,56 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $errors[] = 'This account is inactive. Contact the administrator.';
                 } else {
 
-                    session_regenerate_id(true);
+                    $userId = (int)$account['id'];
+                    $role = (string)$account['role_name'];
 
-                    $_SESSION['user_id'] = (int)$account['id'];
+                    /*
+                     * GMAIL OTP MFA
+                     *
+                     * MFA is required for:
+                     * Administrator
+                     * Department Manager
+                     * HR Officer
+                     * Payroll Officer
+                     *
+                     * Other roles continue with the normal login flow.
+                     */
 
-                    header('Location: dashboard.php');
-                    exit;
+                    $mfaRequiredRoles = [
+                        'administrator',
+                        'department_manager',
+                        'hr_officer',
+                        'payroll_officer'
+                    ];
+
+                    if (in_array($role, $mfaRequiredRoles, true)) {
+
+                        sign_in($userId);
+
+                        $_SESSION['mfa_pending_user_id'] = $userId;
+
+                        unset(
+                            $_SESSION['user_id'],
+                            $_SESSION['mfa_verified'],
+                            $_SESSION['mfa_verified_at']
+                        );
+
+                        session_regenerate_id(true);
+
+                        header('Location: mfa.php');
+                        exit;
+
+                    } else {
+
+                        mfa_complete_login($userId);
+
+                        header('Location: dashboard.php');
+                        exit;
+                    }
                 }
 
             } catch (Throwable $e) {
+                error_log('Login Error: ' . $e->getMessage());
                 $errors[] = 'Unable to sign in. Please try again.';
             }
         }
@@ -303,10 +344,6 @@ if (isset($_GET['registered'])) {
             --mc-cream: #F8F5F0;
         }
 
-        /* =====================================
-           MCDONALD'S BRAND FONT
-        ===================================== */
-
         @font-face {
             font-family: 'McLawsuit';
             src: url('assets/fonts/mclawsui.ttf') format('truetype');
@@ -314,10 +351,6 @@ if (isset($_GET['registered'])) {
             font-style: normal;
             font-display: swap;
         }
-
-        /* =====================================
-           GLOBAL AUTHENTICATION PAGE
-        ===================================== */
 
         body.auth-page {
             margin: 0;
@@ -338,10 +371,6 @@ if (isset($_GET['registered'])) {
             box-sizing: border-box;
         }
 
-        /* =====================================
-           MAIN WRAPPER
-        ===================================== */
-
         .auth-page .auth-wrapper {
             width: 100%;
             max-width: 1250px;
@@ -353,10 +382,6 @@ if (isset($_GET['registered'])) {
             overflow: hidden;
             box-shadow: 0 20px 65px rgba(80, 40, 20, 0.13);
         }
-
-        /* =====================================
-           LEFT BRAND PANEL
-        ===================================== */
 
         .auth-page .brand-panel {
             position: relative;
@@ -438,10 +463,6 @@ if (isset($_GET['registered'])) {
             line-height: 1.8;
         }
 
-        /* =====================================
-           GOLDEN ARCHES
-        ===================================== */
-
         .auth-page .brand-arches {
             position: relative;
             z-index: 2;
@@ -474,10 +495,6 @@ if (isset($_GET['registered'])) {
             letter-spacing: 0.5px;
         }
 
-        /* =====================================
-           RIGHT FORM PANEL
-        ===================================== */
-
         .auth-page .form-panel {
             padding: 55px 65px;
             display: flex;
@@ -491,10 +508,6 @@ if (isset($_GET['registered'])) {
                 ),
                 #FFFFFF;
         }
-
-        /* =====================================
-           FORM HEADING
-        ===================================== */
 
         .auth-page .form-heading {
             margin-bottom: 30px;
@@ -533,10 +546,6 @@ if (isset($_GET['registered'])) {
             font-size: 14px;
             line-height: 1.7;
         }
-
-        /* =====================================
-           FORM ELEMENTS
-        ===================================== */
 
         .auth-page form {
             width: 100%;
@@ -602,10 +611,6 @@ if (isset($_GET['registered'])) {
             height: 100%;
         }
 
-        /* =====================================
-           PRIMARY BUTTON
-        ===================================== */
-
         .auth-page .primary-btn {
             width: 100%;
             min-height: 51px;
@@ -628,10 +633,6 @@ if (isset($_GET['registered'])) {
             transform: translateY(-1px);
             box-shadow: 0 7px 18px rgba(218,41,28,0.2);
         }
-
-        /* =====================================
-           GOOGLE SIGN-IN BUTTON
-        ===================================== */
 
         .auth-page .google-divider {
             display: flex;
@@ -684,10 +685,6 @@ if (isset($_GET['registered'])) {
             flex-shrink: 0;
         }
 
-        /* =====================================
-           FOOTER
-        ===================================== */
-
         .auth-page .brand-footer {
             margin-top: 28px;
             color: #777777;
@@ -718,10 +715,6 @@ if (isset($_GET['registered'])) {
             text-decoration: underline;
         }
 
-        /* =====================================
-           ALERTS
-        ===================================== */
-
         .auth-page .error-box {
             margin-bottom: 20px;
             padding: 13px 16px;
@@ -739,16 +732,12 @@ if (isset($_GET['registered'])) {
         .auth-page .success-box {
             margin-bottom: 20px;
             padding: 13px 16px;
-            border: 1px solid #F2D98C;
+            border: 1px solid #A5D6A7;
             border-radius: 10px;
-            background: #FFF8DF;
-            color: #765600;
+            background: #E8F5E9;
+            color: #2E7D32;
             font-size: 13px;
         }
-
-        /* =====================================
-           RESPONSIVE
-        ===================================== */
 
         @media (max-width: 1050px) {
 
@@ -822,8 +811,6 @@ if (isset($_GET['registered'])) {
 
     <main class="auth-wrapper">
 
-        <!-- LEFT BRAND PANEL -->
-
         <section class="brand-panel">
 
             <div class="brand-tag">
@@ -850,8 +837,6 @@ if (isset($_GET['registered'])) {
             </div>
 
         </section>
-
-        <!-- RIGHT FORM PANEL -->
 
         <section class="form-panel">
 
@@ -920,8 +905,6 @@ if (isset($_GET['registered'])) {
             <?php endif; ?>
 
             <?php if ($view === 'login'): ?>
-
-                <!-- LOGIN FORM -->
 
                 <form method="POST" action="index.php">
 
@@ -1028,8 +1011,6 @@ if (isset($_GET['registered'])) {
                 </p>
 
             <?php else: ?>
-
-                <!-- APPLICANT SIGN UP -->
 
                 <form method="POST" action="index.php">
 

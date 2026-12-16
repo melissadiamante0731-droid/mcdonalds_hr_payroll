@@ -1,6 +1,7 @@
-
 <?php
 require_once __DIR__ . '/../includes/auth.php';
+
+global $pdo;
 
 $user = current_user();
 
@@ -90,6 +91,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             );
         }
 
+        mfa_require_step_up();
+
         $action = (string) ($_POST['action'] ?? '');
         $actor = (int) $user['id'];
 
@@ -123,7 +126,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 strlen($email) > 150
             ) {
                 throw new RuntimeException(
-                    'Enter a valid email.'
+                    'Invalid Email: Please enter a valid email address.'
                 );
             }
 
@@ -147,6 +150,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $pdo->beginTransaction();
+
+            /*
+             * CHECK DUPLICATE EMAIL
+             *
+             * This intentionally checks all user records,
+             * including soft-deleted and archived accounts.
+             *
+             * The email column has a UNIQUE constraint,
+             * so archived accounts still reserve their email.
+             */
+
+            $stmt = $pdo->prepare(
+                'SELECT id
+                 FROM users
+                 WHERE email = ?
+                 LIMIT 1'
+            );
+
+            $stmt->execute([$email]);
+
+            if ($stmt->fetchColumn()) {
+                throw new RuntimeException(
+                    'Invalid Email: This email address is already registered. Please use a different email address.'
+                );
+            }
 
             $departmentId = null;
 
@@ -301,6 +329,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 $oldRole = $account['role_name'];
+
                 $oldDepartmentId = $account['department_id'] !== null
                     ? (int) $account['department_id']
                     : null;
@@ -316,7 +345,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     );
                 }
 
-                // Protect linked employee accounts when changing roles
                 if ($roleChanged) {
                     $stmt = $pdo->prepare(
                         'SELECT id
@@ -496,9 +524,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         error_log($e->getMessage());
 
-        $message = $e->getCode() === '23000'
-            ? 'Email is already registered (including archived accounts) or a database constraint was not met.'
-            : 'Database error. Check the tables.';
+        /*
+         * HANDLE MYSQL DUPLICATE EMAIL ERROR
+         *
+         * MySQL error 1062 means duplicate entry.
+         * We check the affected key so other database
+         * constraint errors are not mislabeled as email errors.
+         */
+
+        $driverCode = (int) ($e->errorInfo[1] ?? 0);
+
+        $driverMessage = (string) (
+            $e->errorInfo[2] ?? $e->getMessage()
+        );
+
+        if (
+            $driverCode === 1062 &&
+            stripos($driverMessage, 'email') !== false
+        ) {
+            $message =
+                'Invalid Email: This email address is already registered. Please use a different email address.';
+
+        } elseif ($e->getCode() === '23000') {
+            $message =
+                'Unable to save this account because one or more details conflict with an existing record. Please check the information and try again.';
+
+        } else {
+            $message =
+                'Unable to complete the request. Please try again.';
+        }
 
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {
@@ -523,7 +577,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $flash = $_SESSION['users_flash'] ?? null;
 unset($_SESSION['users_flash']);
 
-// Load departments for dropdowns
 $departments = $pdo->query(
     'SELECT id, department_name
      FROM departments
@@ -549,19 +602,26 @@ $accounts = $pdo->query(
      ORDER BY u.id DESC'
 )->fetchAll();
 
+/*
+ * ACCOUNT COUNTS
+ * Active Accounts are counted directly from the database.
+ */
 $total = count($accounts);
-$active = 0;
-$applicants = 0;
 
-foreach ($accounts as $a) {
-    if ((int) $a['is_active'] === 1) {
-        $active++;
-    }
+$active = (int) $pdo->query(
+    'SELECT COUNT(*)
+     FROM users
+     WHERE deleted_at IS NULL
+       AND is_active = 1'
+)->fetchColumn();
 
-    if ($a['role_name'] === 'applicant') {
-        $applicants++;
-    }
-}
+$applicants = (int) $pdo->query(
+    "SELECT COUNT(*)
+     FROM users u
+     JOIN roles r ON r.id = u.role_id
+     WHERE u.deleted_at IS NULL
+       AND r.role_name = 'applicant'"
+)->fetchColumn();
 
 $events = $pdo->query(
     'SELECT
@@ -589,8 +649,28 @@ $events = $pdo->query(
 <link rel="stylesheet" href="../css/style.css">
 
 <style>
+/* MAIN CONTENT CONTAINER */
+.dashboard-layout {
+    min-height: 100vh;
+}
+
+.dashboard-main {
+    min-width: 0;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.users-content {
+    width: 100%;
+    max-width: 1400px;
+    margin: 0 auto;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+/* PAGE HEADING */
 .users-title {
-    margin: 28px 0;
+    margin: 28px 0 20px;
 }
 
 .users-title h1 {
@@ -598,22 +678,48 @@ $events = $pdo->query(
     margin: 0 0 7px;
 }
 
+/* STATISTICS CARDS */
 .users-stats {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 16px;
-    margin-bottom: 20px;
+    margin: 20px 0;
+}
+
+.users-stats > .dashboard-card {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: 115px;
+    padding: 22px 24px !important;
+    background: #fff !important;
+    border: 1px solid #E5E7EB !important;
+    border-radius: 14px !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05) !important;
+    box-sizing: border-box;
 }
 
 .users-stats strong {
     display: block;
+    min-height: 36px;
     font-size: 30px;
+    line-height: 1.2;
+    font-weight: 700;
     color: var(--green-dark);
     margin-top: 7px;
 }
 
+/* WHITE PANELS AND BORDERS */
 .users-panel {
-    margin-bottom: 20px;
+    display: block;
+    width: 100%;
+    margin: 20px 0;
+    padding: 24px !important;
+    background: #fff !important;
+    border: 1px solid #E5E7EB !important;
+    border-radius: 14px !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05) !important;
+    box-sizing: border-box;
 }
 
 .users-panel h2 {
@@ -621,10 +727,15 @@ $events = $pdo->query(
     margin: 0 0 15px;
 }
 
+/* CREATE USER FORM */
 .user-form {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 14px;
+}
+
+.user-field {
+    min-width: 0;
 }
 
 .user-field label {
@@ -642,6 +753,7 @@ $events = $pdo->query(
     border-radius: 9px;
     background: white;
     color: var(--text);
+    box-sizing: border-box;
 }
 
 .user-wide {
@@ -663,6 +775,7 @@ $events = $pdo->query(
     background: var(--green-dark);
 }
 
+/* SEARCH */
 .user-search {
     min-height: 45px;
     width: min(100%, 380px);
@@ -670,9 +783,12 @@ $events = $pdo->query(
     border-radius: 9px;
     padding: 10px 12px;
     margin-bottom: 12px;
+    box-sizing: border-box;
 }
 
+/* TABLE */
 .user-scroll {
+    width: 100%;
     overflow-x: auto;
 }
 
@@ -693,6 +809,7 @@ $events = $pdo->query(
 
 .user-table th {
     color: var(--muted);
+    font-weight: 700;
 }
 
 .user-table small {
@@ -715,6 +832,7 @@ $events = $pdo->query(
     border-radius: 8px;
     border: 1px solid var(--border);
     background: white;
+    box-sizing: border-box;
 }
 
 .user-role-form .department-select {
@@ -727,6 +845,7 @@ $events = $pdo->query(
     flex-wrap: wrap;
 }
 
+/* BUTTONS */
 .small-btn {
     border: 1px solid var(--border);
     background: var(--light-green);
@@ -742,6 +861,7 @@ $events = $pdo->query(
     color: #a23f3f;
 }
 
+/* STATUS */
 .user-tag {
     display: inline-block;
     padding: 7px 12px;
@@ -757,19 +877,23 @@ $events = $pdo->query(
     color: #a23f3f;
 }
 
+/* NOTIFICATIONS */
 .user-notice {
     padding: 14px;
+    border: 1px solid transparent;
     border-radius: 10px;
     margin-bottom: 17px;
 }
 
 .user-notice.success {
     background: var(--light-green);
+    border-color: #cce6d2;
     color: var(--green-dark);
 }
 
 .user-notice.error {
     background: #f9e7e7;
+    border-color: #efcaca;
     color: #a23f3f;
 }
 
@@ -779,9 +903,18 @@ $events = $pdo->query(
     line-height: 1.6;
 }
 
+.activity {
+    padding-left: 20px;
+    margin: 0;
+}
+
 .activity li {
     padding: 10px 0;
     border-bottom: 1px solid var(--border);
+}
+
+.activity li:last-child {
+    border-bottom: 0;
 }
 
 .department-cell {
@@ -800,6 +933,113 @@ tr[hidden] {
     display: none !important;
 }
 
+/* ACCOUNT CONFIRMATION MODAL */
+.confirm-dialog {
+    width: min(480px, calc(100% - 36px));
+    max-width: 480px;
+    max-height: calc(100% - 40px);
+    padding: 28px;
+    margin: auto;
+    border: 1px solid #E5E7EB;
+    border-radius: 16px;
+    background: #ffffff;
+    color: #252525;
+    box-shadow: 0 18px 55px rgba(0, 0, 0, 0.22);
+    box-sizing: border-box;
+    overflow: auto;
+}
+
+.confirm-dialog::backdrop {
+    background: rgba(15, 23, 42, 0.58);
+    backdrop-filter: blur(2px);
+}
+
+.confirm-dialog h3 {
+    margin: 0 0 15px;
+    color: #202124;
+    font-size: 21px;
+    font-weight: 700;
+    line-height: 1.35;
+}
+
+.confirm-dialog p {
+    margin: 0 0 12px;
+    color: #444444;
+    font-size: 15px;
+    line-height: 1.6;
+}
+
+.confirm-dialog p.muted {
+    color: #737373;
+    font-size: 13px;
+}
+
+.dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 10px;
+    margin-top: 25px;
+}
+
+.dialog-actions form {
+    display: inline-flex;
+    margin: 0;
+}
+
+.dialog-btn {
+    min-height: 42px;
+    padding: 10px 18px;
+    border: 1px solid #D1D5DB;
+    border-radius: 9px;
+    background: #F3F4F6;
+    color: #374151;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s ease, border-color 0.2s ease,
+                transform 0.2s ease;
+}
+
+.dialog-btn:hover {
+    background: #E5E7EB;
+    border-color: #BFC5CE;
+}
+
+.dialog-btn:active {
+    transform: translateY(1px);
+}
+
+.dialog-btn.confirm {
+    border-color: var(--green);
+    background: var(--green);
+    color: #ffffff;
+}
+
+.dialog-btn.confirm:hover {
+    border-color: var(--green-dark);
+    background: var(--green-dark);
+}
+
+.dialog-btn.confirm.danger {
+    border-color: #B42318;
+    background: #C62828;
+    color: #ffffff;
+}
+
+.dialog-btn.confirm.danger:hover {
+    border-color: #991B1B;
+    background: #A91F1F;
+}
+
+/* RESPONSIVE */
+@media (max-width: 900px) {
+    .users-content {
+        max-width: 100%;
+    }
+}
+
 @media (max-width: 740px) {
     .users-stats,
     .user-form {
@@ -808,6 +1048,32 @@ tr[hidden] {
 
     .user-wide {
         grid-column: auto;
+    }
+
+    .users-panel {
+        padding: 18px !important;
+    }
+
+    .users-title h1 {
+        font-size: 27px;
+    }
+
+    .confirm-dialog {
+        padding: 23px;
+    }
+
+    .dialog-actions {
+        flex-direction: column-reverse;
+        align-items: stretch;
+    }
+
+    .dialog-actions form {
+        display: flex;
+        width: 100%;
+    }
+
+    .dialog-btn {
+        width: 100%;
     }
 }
 </style>
@@ -831,419 +1097,423 @@ tr[hidden] {
             <span class="role-tag">Administrator</span>
         </header>
 
-        <div class="users-title">
-            <h1>Users &amp; Roles</h1>
-            <p class="muted">
-                Manage accounts, permissions, departments, and account status.
-            </p>
-        </div>
+        <div class="users-content">
 
-        <?php if ($flash): ?>
-            <div class="user-notice <?= escape($flash['kind']) ?>">
-                <?= escape($flash['message']) ?>
-            </div>
-        <?php endif; ?>
-
-        <div class="users-stats">
-
-            <div class="dashboard-card">
-                <span class="muted">All User Accounts</span>
-                <strong><?= $total ?></strong>
+            <div class="users-title">
+                <h1>Users &amp; Roles</h1>
+                <p class="muted">
+                    Manage accounts, permissions, departments, and account status.
+                </p>
             </div>
 
-            <div class="dashboard-card">
-                <span class="muted">Active Accounts</span>
-                <strong><?= $active ?></strong>
+            <?php if ($flash): ?>
+                <div class="user-notice <?= escape($flash['kind']) ?>">
+                    <?= escape($flash['message']) ?>
+                </div>
+            <?php endif; ?>
+
+            <!-- STATISTICS -->
+            <div class="users-stats">
+
+                <div class="dashboard-card">
+                    <span class="muted">All User Accounts</span>
+                    <strong><?= (int) $total ?></strong>
+                </div>
+
+                <div class="dashboard-card">
+                    <span class="muted">Active Accounts</span>
+                    <strong><?= (int) $active ?></strong>
+                </div>
+
+                <div class="dashboard-card">
+                    <span class="muted">Applicant Accounts</span>
+                    <strong><?= (int) $applicants ?></strong>
+                </div>
+
             </div>
 
-            <div class="dashboard-card">
-                <span class="muted">Applicant Accounts</span>
-                <strong><?= $applicants ?></strong>
-            </div>
+            <!-- CREATE ACCOUNT -->
+            <section class="dashboard-card users-panel">
+                <h2>Create Internal Account</h2>
 
-        </div>
+                <p class="user-note">
+                    Only Administrators can create internal
+                    accounts. New job applicants must use the
+                    public Sign Up page.
+                </p>
 
-        <!-- CREATE ACCOUNT -->
-        <section class="dashboard-card users-panel">
-            <h2>Create Internal Account</h2>
+                <form
+                    action="users.php"
+                    method="POST"
+                    class="user-form"
+                >
+                    <input
+                        type="hidden"
+                        name="csrf_token"
+                        value="<?= escape(csrf_token()) ?>"
+                    >
 
-            <p class="user-note">
-                Only Administrators can create internal
-                accounts. New job applicants must use the
-                public Sign Up page.
-            </p>
+                    <input
+                        type="hidden"
+                        name="action"
+                        value="create"
+                    >
 
-            <form
-                action="users.php"
-                method="POST"
-                class="user-form"
-            >
+                    <div class="user-field">
+                        <label for="fullName">Full Name</label>
+                        <input
+                            id="fullName"
+                            name="full_name"
+                            maxlength="150"
+                            required
+                        >
+                    </div>
+
+                    <div class="user-field">
+                        <label for="email">Email</label>
+                        <input
+                            id="email"
+                            name="email"
+                            type="email"
+                            maxlength="150"
+                            required
+                        >
+                    </div>
+
+                    <div class="user-field">
+                        <label for="role">Role</label>
+
+                        <select id="role" name="role" required>
+                            <?php foreach ($roles as $key => $label): ?>
+                                <option value="<?= escape($key) ?>">
+                                    <?= escape($label) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+
+                    <div
+                        class="user-field"
+                        id="createDepartmentField"
+                        hidden
+                    >
+                        <label for="createDepartment">
+                            Assigned Department
+                        </label>
+
+                        <select
+                            id="createDepartment"
+                            name="department_id"
+                            disabled
+                        >
+                            <option value="">Select Department</option>
+
+                            <?php foreach ($departments as $department): ?>
+                                <option value="<?= (int) $department['id'] ?>">
+                                    <?= escape($department['department_name']) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+
+                    <div class="user-field">
+                        <label for="password">Temporary Password</label>
+
+                        <input
+                            id="password"
+                            name="password"
+                            type="password"
+                            minlength="12"
+                            maxlength="72"
+                            autocomplete="new-password"
+                            required
+                        >
+                    </div>
+
+                    <div class="user-wide">
+                        <p class="user-note">
+                            Password must be 12–72 characters
+                            with uppercase, lowercase, number,
+                            and symbol. Use test credentials only;
+                            forced first-login password change
+                            is not implemented yet.
+                        </p>
+
+                        <button
+                            type="submit"
+                            class="user-primary"
+                        >
+                            Create Account
+                        </button>
+                    </div>
+                </form>
+            </section>
+
+            <!-- ALL USER ACCOUNTS -->
+            <section class="dashboard-card users-panel">
+                <h2>All User Accounts</h2>
+
                 <input
-                    type="hidden"
-                    name="csrf_token"
-                    value="<?= escape(csrf_token()) ?>"
+                    type="search"
+                    class="user-search"
+                    id="userSearch"
+                    placeholder="Search name, email, role or department..."
+                    aria-label="Search user accounts"
                 >
 
-                <input
-                    type="hidden"
-                    name="action"
-                    value="create"
-                >
+                <div class="user-scroll">
+                    <table class="user-table" id="usersTable">
 
-                <div class="user-field">
-                    <label for="fullName">Full Name</label>
-                    <input
-                        id="fullName"
-                        name="full_name"
-                        maxlength="150"
-                        required
-                    >
-                </div>
+                        <thead>
+                            <tr>
+                                <th>User</th>
+                                <th>Role</th>
+                                <th>Department</th>
+                                <th>Status</th>
+                                <th>Change Role / Department</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
 
-                <div class="user-field">
-                    <label for="email">Email</label>
-                    <input
-                        id="email"
-                        name="email"
-                        type="email"
-                        maxlength="150"
-                        required
-                    >
-                </div>
+                        <tbody>
+                        <?php foreach ($accounts as $a): ?>
 
-                <div class="user-field">
-                    <label for="role">Role</label>
+                            <?php
+                            $self =
+                                (int) $a['id'] ===
+                                (int) $user['id'];
+                            ?>
 
-                    <select id="role" name="role" required>
-                        <?php foreach ($roles as $key => $label): ?>
-                            <option value="<?= escape($key) ?>">
-                                <?= escape($label) ?>
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
-
-                <div
-                    class="user-field"
-                    id="createDepartmentField"
-                    hidden
-                >
-                    <label for="createDepartment">
-                        Assigned Department
-                    </label>
-
-                    <select
-                        id="createDepartment"
-                        name="department_id"
-                        disabled
-                    >
-                        <option value="">Select Department</option>
-
-                        <?php foreach ($departments as $department): ?>
-                            <option value="<?= (int) $department['id'] ?>">
-                                <?= escape($department['department_name']) ?>
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
-
-                <div class="user-field">
-                    <label for="password">Temporary Password</label>
-
-                    <input
-                        id="password"
-                        name="password"
-                        type="password"
-                        minlength="12"
-                        maxlength="72"
-                        autocomplete="new-password"
-                        required
-                    >
-                </div>
-
-                <div class="user-wide">
-                    <p class="user-note">
-                        Password must be 12–72 characters
-                        with uppercase, lowercase, number,
-                        and symbol. Use test credentials only;
-                        forced first-login password change
-                        is not implemented yet.
-                    </p>
-
-                    <button
-                        type="submit"
-                        class="user-primary"
-                    >
-                        Create Account
-                    </button>
-                </div>
-            </form>
-        </section>
-
-        <!-- ALL USER ACCOUNTS -->
-        <section class="dashboard-card users-panel">
-            <h2>All User Accounts</h2>
-
-            <input
-                type="search"
-                class="user-search"
-                id="userSearch"
-                placeholder="Search name, email, role or department..."
-                aria-label="Search user accounts"
-            >
-
-            <div class="user-scroll">
-                <table class="user-table" id="usersTable">
-
-                    <thead>
-                        <tr>
-                            <th>User</th>
-                            <th>Role</th>
-                            <th>Department</th>
-                            <th>Status</th>
-                            <th>Change Role / Department</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-
-                    <tbody>
-                    <?php foreach ($accounts as $a): ?>
-
-                        <?php
-                        $self =
-                            (int) $a['id'] ===
-                            (int) $user['id'];
-                        ?>
-
-                        <tr>
-                            <td>
-                                <strong>
-                                    <?= escape($a['full_name']) ?>
-                                </strong>
-
-                                <small>
-                                    <?= escape($a['email']) ?>
-                                </small>
-                            </td>
-
-                            <td>
-                                <?= escape(ucwords(
-                                    str_replace(
-                                        '_',
-                                        ' ',
-                                        $a['role_name']
-                                    )
-                                )) ?>
-                            </td>
-
-                            <td class="department-cell">
-                                <?php if (
-                                    $a['role_name'] === 'department_manager'
-                                ): ?>
+                            <tr>
+                                <td>
                                     <strong>
-                                        <?= escape(
-                                            $a['department_name'] ??
-                                            'Not assigned'
-                                        ) ?>
+                                        <?= escape($a['full_name']) ?>
                                     </strong>
-                                <?php else: ?>
-                                    <span class="user-note">—</span>
-                                <?php endif; ?>
-                            </td>
 
-                            <td>
-                                <span class="user-tag <?= (int) $a['is_active'] ? '' : 'inactive' ?>">
-                                    <?= (int) $a['is_active']
-                                        ? 'Active'
-                                        : 'Inactive' ?>
-                                </span>
-                            </td>
+                                    <small>
+                                        <?= escape($a['email']) ?>
+                                    </small>
+                                </td>
 
-                            <td>
-                                <?php if ($self): ?>
-                                    <span class="user-note">
-                                        Current account
+                                <td>
+                                    <?= escape(ucwords(
+                                        str_replace(
+                                            '_',
+                                            ' ',
+                                            $a['role_name']
+                                        )
+                                    )) ?>
+                                </td>
+
+                                <td class="department-cell">
+                                    <?php if (
+                                        $a['role_name'] === 'department_manager'
+                                    ): ?>
+                                        <strong>
+                                            <?= escape(
+                                                $a['department_name'] ??
+                                                'Not assigned'
+                                            ) ?>
+                                        </strong>
+                                    <?php else: ?>
+                                        <span class="user-note">—</span>
+                                    <?php endif; ?>
+                                </td>
+
+                                <td>
+                                    <span class="user-tag <?= (int) $a['is_active'] ? '' : 'inactive' ?>">
+                                        <?= (int) $a['is_active']
+                                            ? 'Active'
+                                            : 'Inactive' ?>
                                     </span>
+                                </td>
 
-                                <?php elseif (
-                                    $a['role_name'] === 'applicant'
-                                ): ?>
-                                    <span class="user-note">
-                                        Recruitment only
-                                    </span>
-
-                                <?php else: ?>
-                                    <form
-                                        action="users.php"
-                                        method="POST"
-                                        class="user-role-form"
-                                    >
-                                        <input
-                                            type="hidden"
-                                            name="csrf_token"
-                                            value="<?= escape(csrf_token()) ?>"
-                                        >
-
-                                        <input
-                                            type="hidden"
-                                            name="action"
-                                            value="update_role"
-                                        >
-
-                                        <input
-                                            type="hidden"
-                                            name="user_id"
-                                            value="<?= (int) $a['id'] ?>"
-                                        >
-
-                                        <select
-                                            name="role"
-                                            class="row-role-select"
-                                            aria-label="Role for <?= escape($a['full_name']) ?>"
-                                        >
-                                            <?php foreach (
-                                                $roles as $key => $label
-                                            ): ?>
-                                                <option
-                                                    value="<?= escape($key) ?>"
-                                                    <?= $a['role_name'] === $key
-                                                        ? 'selected'
-                                                        : '' ?>
-                                                >
-                                                    <?= escape($label) ?>
-                                                </option>
-                                            <?php endforeach; ?>
-                                        </select>
-
-                                        <select
-                                            name="department_id"
-                                            class="department-select row-department-select"
-                                            aria-label="Department for <?= escape($a['full_name']) ?>"
-                                            <?= $a['role_name'] === 'department_manager'
-                                                ? ''
-                                                : 'disabled' ?>
-                                            <?= $a['role_name'] === 'department_manager'
-                                                ? 'required'
-                                                : '' ?>
-                                            <?= $a['role_name'] === 'department_manager'
-                                                ? ''
-                                                : 'hidden' ?>
-                                        >
-                                            <option value="">
-                                                Select Department
-                                            </option>
-
-                                            <?php foreach ($departments as $department): ?>
-                                                <option
-                                                    value="<?= (int) $department['id'] ?>"
-                                                    <?= (int) ($a['department_id'] ?? 0) === (int) $department['id']
-                                                        ? 'selected'
-                                                        : '' ?>
-                                                >
-                                                    <?= escape($department['department_name']) ?>
-                                                </option>
-                                            <?php endforeach; ?>
-                                        </select>
-
-                                        <button
-                                            type="submit"
-                                            class="small-btn"
-                                        >
-                                            Save
-                                        </button>
-                                    </form>
-                                <?php endif; ?>
-                            </td>
-
-                            <td>
-                                <div class="user-actions">
-
+                                <td>
                                     <?php if ($self): ?>
                                         <span class="user-note">
-                                            Protected
+                                            Current account
+                                        </span>
+
+                                    <?php elseif (
+                                        $a['role_name'] === 'applicant'
+                                    ): ?>
+                                        <span class="user-note">
+                                            Recruitment only
                                         </span>
 
                                     <?php else: ?>
-                                        <button
-                                            type="button"
-                                            class="small-btn <?= (int) $a['is_active'] ? 'danger' : '' ?>"
-                                            data-id="<?= (int) $a['id'] ?>"
-                                            data-name="<?= escape($a['full_name']) ?>"
-                                            data-action="toggle_status"
-                                            data-verb="<?= (int) $a['is_active'] ? 'deactivate' : 'activate' ?>"
-                                            onclick="confirmUserAction(this)"
+                                        <form
+                                            action="users.php"
+                                            method="POST"
+                                            class="user-role-form"
                                         >
-                                            <?= (int) $a['is_active']
-                                                ? 'Deactivate'
-                                                : 'Activate' ?>
-                                        </button>
+                                            <input
+                                                type="hidden"
+                                                name="csrf_token"
+                                                value="<?= escape(csrf_token()) ?>"
+                                            >
 
-                                        <button
-                                            type="button"
-                                            class="small-btn danger"
-                                            data-id="<?= (int) $a['id'] ?>"
-                                            data-name="<?= escape($a['full_name']) ?>"
-                                            data-action="delete_user"
-                                            data-verb="delete"
-                                            onclick="confirmUserAction(this)"
-                                        >
-                                            Delete
-                                        </button>
+                                            <input
+                                                type="hidden"
+                                                name="action"
+                                                value="update_role"
+                                            >
+
+                                            <input
+                                                type="hidden"
+                                                name="user_id"
+                                                value="<?= (int) $a['id'] ?>"
+                                            >
+
+                                            <select
+                                                name="role"
+                                                class="row-role-select"
+                                                aria-label="Role for <?= escape($a['full_name']) ?>"
+                                            >
+                                                <?php foreach (
+                                                    $roles as $key => $label
+                                                ): ?>
+                                                    <option
+                                                        value="<?= escape($key) ?>"
+                                                        <?= $a['role_name'] === $key
+                                                            ? 'selected'
+                                                            : '' ?>
+                                                    >
+                                                        <?= escape($label) ?>
+                                                    </option>
+                                                <?php endforeach; ?>
+                                            </select>
+
+                                            <select
+                                                name="department_id"
+                                                class="department-select row-department-select"
+                                                aria-label="Department for <?= escape($a['full_name']) ?>"
+                                                <?= $a['role_name'] === 'department_manager'
+                                                    ? ''
+                                                    : 'disabled' ?>
+                                                <?= $a['role_name'] === 'department_manager'
+                                                    ? 'required'
+                                                    : '' ?>
+                                                <?= $a['role_name'] === 'department_manager'
+                                                    ? ''
+                                                    : 'hidden' ?>
+                                            >
+                                                <option value="">
+                                                    Select Department
+                                                </option>
+
+                                                <?php foreach ($departments as $department): ?>
+                                                    <option
+                                                        value="<?= (int) $department['id'] ?>"
+                                                        <?= (int) ($a['department_id'] ?? 0) === (int) $department['id']
+                                                            ? 'selected'
+                                                            : '' ?>
+                                                    >
+                                                        <?= escape($department['department_name']) ?>
+                                                    </option>
+                                                <?php endforeach; ?>
+                                            </select>
+
+                                            <button
+                                                type="submit"
+                                                class="small-btn"
+                                            >
+                                                Save
+                                            </button>
+                                        </form>
                                     <?php endif; ?>
+                                </td>
 
+                                <td>
+                                    <div class="user-actions">
+
+                                        <?php if ($self): ?>
+                                            <span class="user-note">
+                                                Protected
+                                            </span>
+
+                                        <?php else: ?>
+                                            <button
+                                                type="button"
+                                                class="small-btn <?= (int) $a['is_active'] ? 'danger' : '' ?>"
+                                                data-id="<?= (int) $a['id'] ?>"
+                                                data-name="<?= escape($a['full_name']) ?>"
+                                                data-action="toggle_status"
+                                                data-verb="<?= (int) $a['is_active'] ? 'deactivate' : 'activate' ?>"
+                                                onclick="confirmUserAction(this)"
+                                            >
+                                                <?= (int) $a['is_active']
+                                                    ? 'Deactivate'
+                                                    : 'Activate' ?>
+                                            </button>
+
+                                            <button
+                                                type="button"
+                                                class="small-btn danger"
+                                                data-id="<?= (int) $a['id'] ?>"
+                                                data-name="<?= escape($a['full_name']) ?>"
+                                                data-action="delete_user"
+                                                data-verb="delete"
+                                                onclick="confirmUserAction(this)"
+                                            >
+                                                Delete
+                                            </button>
+                                        <?php endif; ?>
+
+                                    </div>
+                                </td>
+                            </tr>
+
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+
+                <p class="user-note">
+                    Department Managers must have an assigned department.
+                    Their department assignment is managed by the Administrator.
+                    Delete disables account access and removes it from this list.
+                    Historical employee, applicant, and audit records are retained.
+                    Deleted emails cannot be re-registered automatically.
+                </p>
+            </section>
+
+            <!-- AUDIT LOG -->
+            <section class="dashboard-card users-panel">
+                <h2>Recent Account Activity</h2>
+
+                <?php if (!$events): ?>
+                    <p class="user-note">No activity yet.</p>
+
+                <?php else: ?>
+                    <ul class="activity">
+                        <?php foreach ($events as $e): ?>
+                            <li>
+                                <strong>
+                                    <?= escape($e['actor_name']) ?>
+                                </strong>
+
+                                —
+                                <?= escape($e['action']) ?>
+
+                                (
+                                <?= escape(
+                                    $e['target_name'] ?? 'Unknown'
+                                ) ?>
+                                )
+
+                                <div class="user-note">
+                                    <?= escape($e['details']) ?>
+                                    ·
+                                    <?= escape($e['created_at']) ?>
                                 </div>
-                            </td>
-                        </tr>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                <?php endif; ?>
+            </section>
 
-                    <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
-
-            <p class="user-note">
-                Department Managers must have an assigned department.
-                Their department assignment is managed by the Administrator.
-                Delete disables account access and removes it from this list.
-                Historical employee, applicant, and audit records are retained.
-                Deleted emails cannot be re-registered automatically.
-            </p>
-        </section>
-
-        <!-- AUDIT LOG -->
-        <section class="dashboard-card users-panel">
-            <h2>Recent Account Activity</h2>
-
-            <?php if (!$events): ?>
-                <p class="user-note">No activity yet.</p>
-
-            <?php else: ?>
-                <ul class="activity">
-                    <?php foreach ($events as $e): ?>
-                        <li>
-                            <strong>
-                                <?= escape($e['actor_name']) ?>
-                            </strong>
-
-                            —
-                            <?= escape($e['action']) ?>
-
-                            (
-                            <?= escape(
-                                $e['target_name'] ?? 'Unknown'
-                            ) ?>
-                            )
-
-                            <div class="user-note">
-                                <?= escape($e['details']) ?>
-                                ·
-                                <?= escape($e['created_at']) ?>
-                            </div>
-                        </li>
-                    <?php endforeach; ?>
-                </ul>
-            <?php endif; ?>
-        </section>
-
+        </div>
     </main>
 </div>
 
@@ -1340,8 +1610,10 @@ document.getElementById('openLogout')
 
 // CREATE ACCOUNT DEPARTMENT DROPDOWN
 const createRole = document.getElementById('role');
+
 const createDepartmentField =
     document.getElementById('createDepartmentField');
+
 const createDepartment =
     document.getElementById('createDepartment');
 
@@ -1398,6 +1670,9 @@ document.querySelectorAll('.user-role-form').forEach(form => {
 function confirmUserAction(button) {
     const verb = button.dataset.verb;
 
+    const confirmButton =
+        document.getElementById('accountConfirm');
+
     document.getElementById('accountAction').value =
         button.dataset.action;
 
@@ -1419,10 +1694,15 @@ function confirmUserAction(button) {
             ? 'This removes the account from the active list and prevents login. Linked records and audit history stay saved.'
             : '';
 
-    document.getElementById('accountConfirm').textContent =
+    confirmButton.textContent =
         verb === 'delete'
             ? 'Delete Account'
             : 'Confirm';
+
+    confirmButton.classList.toggle(
+        'danger',
+        verb === 'delete'
+    );
 
     document.getElementById('accountDialog')
         .showModal();
@@ -1447,5 +1727,6 @@ document.getElementById('userSearch')
 </script>
 
 <?php require __DIR__ . '/../includes/account_widget.php'; ?>
+
 </body>
 </html>

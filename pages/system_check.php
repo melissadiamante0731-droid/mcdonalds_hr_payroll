@@ -1,6 +1,8 @@
-
 <?php
 require_once __DIR__ . '/../includes/auth.php';
+
+global $pdo;
+
 date_default_timezone_set('Asia/Manila');
 
 $user = require_login();

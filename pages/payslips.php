@@ -631,6 +631,43 @@ $isDraft = $selected &&
 <link rel="stylesheet" href="../css/style.css">
 
 <style>
+.slip-top-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+    min-width: 0;
+}
+
+.slip-back-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 8px 13px;
+    border: 1px solid #D8D8D8;
+    border-radius: 9px;
+    background: #FFFFFF;
+    color: #252525;
+    text-decoration: none;
+    font-size: 14px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.slip-back-link:hover {
+    background: #FFF5D6;
+    border-color: #FFC72C;
+    color: #252525;
+}
+
+.slip-back-link svg {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+}
+
 .slip-title {
     display: flex;
     justify-content: space-between;
@@ -638,6 +675,33 @@ $isDraft = $selected &&
     gap: 14px;
     flex-wrap: wrap;
     margin: 25px 0 16px;
+}
+
+.topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.topbar .account-inline-controls {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    position: relative;
+    flex: 0 0 auto;
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    z-index: 1000;
+}
+
+.topbar .notification-bell-trigger,
+.topbar .account-top-trigger {
+    border-color: rgba(255,255,255,.35);
 }
 
 .slip-title h1 {
@@ -859,6 +923,19 @@ $isDraft = $selected &&
     .slip-summary {
         grid-template-columns: 1fr;
     }
+
+    .topbar {
+        align-items: flex-start;
+        flex-wrap: wrap;
+    }
+
+    .topbar .account-inline-controls {
+        margin-left: auto;
+    }
+
+    .slip-title {
+        align-items: flex-start;
+    }
 }
 
 @media print {
@@ -913,20 +990,19 @@ $isDraft = $selected &&
 
     <main class="dashboard-main">
 
-        <header class="topbar">
-            <div>
-                <strong>
-                    McDonald's San Pedro Bayan
-                </strong>
-
-                <div class="slip-muted">
-                    HR &amp; Payroll Management System
-                </div>
+        <header class="topbar dh-topbar">
+            <div class="dh-brand-info">
+                <strong>McDonald's San Pedro Bayan</strong>
+                <span>HR &amp; Payroll Management System</span>
             </div>
 
-            <span class="role-tag">
-                <?= escape($roleLabel) ?>
-            </span>
+            <div class="dh-user-area">
+                <span class="dh-user-role">
+                    <?= escape($roleLabel) ?>
+                </span>
+
+                <?php require __DIR__ . '/../includes/account_widget.php'; ?>
+            </div>
         </header>
 
         <div class="slip-title">
@@ -942,6 +1018,20 @@ $isDraft = $selected &&
                     only to authorized accounts.
                 </p>
             </div>
+        </div>
+
+        <div class="slip-top-actions">
+            <a
+                class="slip-back-link"
+                href="<?= $canManage ? 'payroll.php' : '../dashboard.php' ?>"
+                aria-label="Back to <?= $canManage ? 'Payroll' : 'Dashboard' ?>"
+            >
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M19 12H5"></path>
+                    <path d="m12 19-7-7 7-7"></path>
+                </svg>
+                Back to <?= $canManage ? 'Payroll' : 'Dashboard' ?>
+            </a>
         </div>
 
         <?php if ($flash): ?>

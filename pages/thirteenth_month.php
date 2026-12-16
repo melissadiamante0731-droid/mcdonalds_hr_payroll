@@ -804,12 +804,12 @@ $roleLabel = ucwords(
 }
 
 #logoutDialog .dialog-btn.confirm {
-    background: #DA291C;
+    background: var(--confirm);
     color: #fff;
 }
 
 #logoutDialog .dialog-btn.confirm:hover {
-    background: #B51F16;
+    background: var(--confirm-dark);
 }
 
 #logoutDialog .dialog-btn:not(.confirm):hover {

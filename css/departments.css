@@ -17,26 +17,50 @@
 }
 
 .department-menu-toggle {
-    border: 0;
-    background: transparent;
-    color: #292929;
+    width: 40px;
+    height: 40px;
+    display: grid;
+    place-items: center;
+    border: 1px solid rgba(255, 255, 255, .45);
+    border-radius: 8px;
+    background: rgba(255, 255, 255, .12);
+    color: #FFFFFF;
     font-size: 23px;
     cursor: pointer;
+    transition: background .2s, border-color .2s;
+}
+
+.department-menu-toggle:hover,
+.department-menu-toggle:focus-visible {
+    border-color: #FFFFFF;
+    background: rgba(255, 255, 255, .22);
+}
+
+.department-menu-toggle:focus-visible {
+    outline: 2px solid #FFFFFF;
+    outline-offset: 2px;
 }
 
 .department-topbar-label,
 .department-eyebrow {
     display: block;
-    color: #DA291C;
     font-size: 10px;
     font-weight: 800;
     letter-spacing: 1.5px;
     margin-bottom: 5px;
 }
 
+.department-topbar-label {
+    color: rgba(255, 255, 255, .85);
+}
+
+.department-eyebrow {
+    color: #DA291C;
+}
+
 .department-topbar-left strong {
     display: block;
-    color: #292929;
+    color: #FFFFFF;
     font-size: 15px;
 }
 
@@ -52,7 +76,7 @@
     display: grid;
     place-items: center;
     border-radius: 50%;
-    background: #DA291C;
+    background: #252525;
     color: #fff;
     font-weight: 800;
 }
@@ -63,12 +87,12 @@
 }
 
 .department-user-info strong {
-    color: #292929;
+    color: #FFFFFF;
     font-size: 13px;
 }
 
 .department-user-info span {
-    color: #858585;
+    color: rgba(255, 255, 255, .82);
     font-size: 11px;
     margin-top: 3px;
 }

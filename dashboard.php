@@ -1,3 +1,4 @@
+
 <?php
 require_once __DIR__ . '/includes/auth.php';
 
@@ -28,14 +29,7 @@ $modules = [
             ['Performance', 'pages/performance.php', 'Staff evaluations']
         ],
         'Payroll & Finance' => [
-            ['Salary Settings', 'pages/pay_settings.php', 'Employee salaries'],
-            ['Payroll', 'pages/payroll.php', 'Generate cutoffs'],
-            ['Payslips', 'pages/payslips.php', 'Payroll breakdown'],
-            ['Payroll Approval', 'pages/payroll_approval.php', 'Approve payroll'],
-            ['Government Contributions', 'pages/government_contributions.php', 'Statutory drafts'],
-            ['13th Month Pay', 'pages/thirteenth_month.php', 'Annual estimates'],
-            ['Payroll Payments', 'pages/payroll_payments.php', 'Payment history'],
-            ['Reports', 'pages/reports.php', 'Export reports']
+            ['Payroll', 'pages/payroll.php', 'Manage all payroll and finance operations']
         ],
         'Administration' => [
             ['Users & Roles', 'pages/users.php', 'Access management'],
@@ -56,34 +50,21 @@ $modules = [
             ['Performance', 'pages/performance.php', 'HR review']
         ],
         'Payroll Reports' => [
-            ['Payroll', 'pages/payroll.php', 'Cutoff overview'],
-            ['Payslips', 'pages/payslips.php', 'Payroll review'],
-            ['Payroll Approval', 'pages/payroll_approval.php', 'Review cutoffs'],
-            ['13th Month Pay', 'pages/thirteenth_month.php', 'Annual estimates'],
-            ['Payroll Payments', 'pages/payroll_payments.php', 'Read-only history'],
-            ['Reports', 'pages/reports.php', 'HR reports']
+            ['Payroll', 'pages/payroll.php', 'Manage authorized payroll operations']
         ]
     ],
 
     'payroll_officer' => [
         'Payroll Operations' => [
-            ['Salary Settings', 'pages/pay_settings.php', 'Salary basis'],
-            ['Payroll', 'pages/payroll.php', 'Generate payroll'],
-            ['Payslips', 'pages/payslips.php', 'Review payslips'],
-            ['Payroll Approval', 'pages/payroll_approval.php', 'Approval status'],
-            ['Government Contributions', 'pages/government_contributions.php', 'Statutory contributions'],
-            ['13th Month Pay', 'pages/thirteenth_month.php', 'Annual estimates'],
-            ['Payroll Payments', 'pages/payroll_payments.php', 'Verify payments'],
-            ['Reports', 'pages/reports.php', 'Payroll reports'],
+            ['Payroll', 'pages/payroll.php', 'Manage all payroll operations'],
             ['Benefits', 'pages/benefits.php', 'Benefit records']
         ]
     ],
 
     'finance_officer' => [
         'Finance' => [
-            ['Payroll Payments', 'pages/payroll_payments.php', 'Payment history'],
-            ['Benefits', 'pages/benefits.php', 'Employee benefits'],
-            ['Payslips', 'pages/payslips.php', 'Authorized payslip view']
+            ['Payroll', 'pages/payroll.php', 'Manage authorized payroll and payment operations'],
+            ['Benefits', 'pages/benefits.php', 'Employee benefits']
         ]
     ],
 
@@ -495,9 +476,6 @@ $moduleIcons = [
     <link rel="stylesheet" href="css/style.css">
 
     <style>
-        /* ALL DASHBOARD TEXT USES THE GLOBAL ARIAL FONT.
-           McLawsuit is reserved for the sidebar logo only. */
-
         .dh-topbar .dh-brand-info strong {
             font-family: Arial, Helvetica, sans-serif !important;
             font-size: 21px;
@@ -510,7 +488,39 @@ $moduleIcons = [
             letter-spacing: 1.2px;
         }
 
-        /* GOLDEN ARCHES */
+        .dh-topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 15px;
+        }
+
+        .dh-user-area {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 10px;
+            flex-shrink: 0;
+        }
+
+        .dh-user-role {
+            color: #fff;
+            font-size: 12px;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+
+        .dh-topbar .account-inline-controls {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 10px;
+        }
+
+        .dh-topbar .notification-bell-trigger,
+        .dh-topbar .account-top-trigger {
+            border-color: rgba(255,255,255,.35);
+        }
 
         .dh-arches {
             display: flex;
@@ -557,6 +567,10 @@ $moduleIcons = [
             .dh-topbar .dh-brand-info strong {
                 font-size: 17px;
             }
+
+            .dh-topbar {
+                flex-wrap: wrap;
+            }
         }
     </style>
 </head>
@@ -577,8 +591,13 @@ $moduleIcons = [
             </div>
 
             <div class="dh-user-area">
-                <span class="dh-user-avatar">●</span>
-                <span><?= escape($roleLabel) ?></span>
+
+                <span class="dh-user-role">
+                    <?= escape($roleLabel) ?>
+                </span>
+
+                <?php require __DIR__ . '/includes/account_widget.php'; ?>
+
             </div>
 
         </header>
@@ -880,84 +899,17 @@ $moduleIcons = [
 
         <?php endforeach; ?>
 
-        <footer class="dh-footer">
-
-            <strong>
-                McDonald's HR &amp; Payroll Management System
-            </strong>
-
-            <span>
-                Dashboard statistics reflect available database records.
-                A dash (—) indicates unavailable data.
-            </span>
-
-        </footer>
-
     </main>
 
 </div>
 
-<dialog id="logoutDialog" class="dh-dlg">
-
-    <h2>Confirm Logout</h2>
-
-    <p>Are you sure you want to log out?</p>
-
-    <div class="dh-actions">
-
-        <button
-            type="button"
-            class="dh-btn alt"
-            id="cancelLogout"
-        >
-            Cancel
-        </button>
-
-        <form method="POST" action="logout.php">
-
-            <input
-                type="hidden"
-                name="csrf_token"
-                value="<?= escape(csrf_token()) ?>"
-            >
-
-            <button class="dh-btn" type="submit">
-                Log Out
-            </button>
-
-        </form>
-
-    </div>
-
-</dialog>
+<?php require __DIR__ . '/includes/logout_modal.php'; ?>
 
 <script>
 document.getElementById('sidebarToggle')?.addEventListener('click', function () {
     document.body.classList.toggle('collapsed');
 });
-
-document.getElementById('openLogout')?.addEventListener('click', function () {
-    document.getElementById('logoutDialog')?.showModal();
-});
-
-document.getElementById('cancelLogout')?.addEventListener('click', function () {
-    document.getElementById('logoutDialog')?.close();
-});
-
-document.getElementById('logoutDialog')?.addEventListener('click', function (event) {
-    if (event.target === this) {
-        this.close();
-    }
-});
 </script>
-
-<?php
-$widget = __DIR__ . '/includes/account_widget.php';
-
-if (is_file($widget)) {
-    require $widget;
-}
-?>
 
 </body>
 </html>

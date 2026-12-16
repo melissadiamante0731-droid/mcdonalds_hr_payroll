@@ -1,25 +1,62 @@
-
 <?php
+declare(strict_types=1);
+
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/notifications.php';
+
+global $pdo;
+
 date_default_timezone_set('Asia/Manila');
 
 $user = current_user();
+
 if (!$user) {
     header('Location: ../index.php');
     exit;
 }
 
-$role = $user['role_name'];
-$isHR = in_array($role, ['administrator', 'hr_officer'], true);
-$isEmployee = $role === 'employee';
+$role = (string) ($user['role_name'] ?? '');
+$actorId = (int) ($user['id'] ?? 0);
 
-if (!$isHR && !$isEmployee) {
+$isAdmin = $role === 'administrator';
+$isHR = $role === 'hr_officer';
+$isHRManagement = $isAdmin || $isHR;
+$isEmployee = $role === 'employee';
+$isDepartmentManager = $role === 'department_manager';
+
+$canReview = $isAdmin || $isHR || $isDepartmentManager;
+
+$managerDepartmentId = null;
+
+if ($isDepartmentManager) {
+    $stmt = $pdo->prepare(
+        'SELECT department_id
+         FROM users
+         WHERE id = ?
+           AND is_active = 1
+           AND deleted_at IS NULL
+         LIMIT 1'
+    );
+
+    $stmt->execute([$actorId]);
+    $managerDepartmentId = $stmt->fetchColumn();
+
+    if (!$managerDepartmentId) {
+        http_response_code(403);
+        exit('Your account has no assigned department. Please contact HR/Admin.');
+    }
+
+    $managerDepartmentId = (int) $managerDepartmentId;
+}
+
+if (!$isHRManagement && !$isEmployee && !$isDepartmentManager) {
     http_response_code(403);
     exit('Access denied.');
 }
 
 $leaveTypes = ['Vacation', 'Sick', 'Emergency', 'Personal', 'Other'];
 $today = date('Y-m-d');
+$leaveLink = '/mcdonalds_hr_payroll/pages/leave.php';
 
 function leaveAudit(
     PDO $pdo,
@@ -33,12 +70,17 @@ function leaveAudit(
          (actor_user_id, target_user_id, action, details)
          VALUES (?, ?, ?, ?)'
     );
+
     $stmt->execute([
-        $actor, $target, $action, 'Leave request #' . $id
+        $actor,
+        $target,
+        $action,
+        'Leave request #' . $id
     ]);
 }
 
-function checkedDate(string $text): DateTimeImmutable {
+function checkedDate(string $text): DateTimeImmutable
+{
     $d = DateTimeImmutable::createFromFormat('!Y-m-d', $text);
 
     if (!$d || $d->format('Y-m-d') !== $text) {
@@ -48,7 +90,8 @@ function checkedDate(string $text): DateTimeImmutable {
     return $d;
 }
 
-function positiveId($value): int {
+function positiveId(mixed $value): int
+{
     $id = filter_var(
         $value,
         FILTER_VALIDATE_INT,
@@ -62,7 +105,86 @@ function positiveId($value): int {
     return (int) $id;
 }
 
-// PROCESS REQUESTS
+function notifyLeaveRole(
+    PDO $pdo,
+    string $roleName,
+    ?int $departmentId,
+    string $title,
+    string $message,
+    string $link,
+    int $requestId
+): void {
+    $sql = "
+        SELECT u.id
+        FROM users u
+        INNER JOIN roles r ON r.id = u.role_id
+        WHERE r.role_name = ?
+          AND u.is_active = 1
+          AND u.deleted_at IS NULL
+    ";
+
+    $params = [$roleName];
+
+    if ($departmentId !== null) {
+        $sql .= ' AND u.department_id = ?';
+        $params[] = $departmentId;
+    }
+
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+
+    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $recipientId) {
+        notification_create(
+            $pdo,
+            (int) $recipientId,
+            $title,
+            $message,
+            'leave',
+            $link,
+            'leave',
+            $requestId
+        );
+    }
+}
+
+function notifyLeaveEmployee(
+    PDO $pdo,
+    ?int $employeeUserId,
+    int $requestId,
+    string $leaveType,
+    string $decision,
+    string $note,
+    string $link
+): void {
+    if (!$employeeUserId || $employeeUserId <= 0) {
+        return;
+    }
+
+    $message = 'Your leave request #' . $requestId .
+        ' (' . $leaveType . ') has been ' .
+        strtolower($decision) . '.';
+
+    if ($note !== '') {
+        $message .= ' Review note: ' . $note;
+    }
+
+    notification_create(
+        $pdo,
+        $employeeUserId,
+        'Leave Request ' . $decision,
+        $message,
+        'leave',
+        $link,
+        'leave',
+        $requestId
+    );
+}
+
+/*
+|--------------------------------------------------------------------------
+| PROCESS REQUESTS
+|--------------------------------------------------------------------------
+*/
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $message = 'Unable to process request.';
     $kind = 'error';
@@ -75,19 +197,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $action = (string) ($_POST['action'] ?? '');
-        $actor = (int) $user['id'];
 
         $pdo->beginTransaction();
 
-        // EMPLOYEE SUBMITS LEAVE
+        /*
+        |--------------------------------------------------------------------------
+        | EMPLOYEE SUBMITS LEAVE
+        |--------------------------------------------------------------------------
+        */
         if ($action === 'request' && $isEmployee) {
             $type = (string) ($_POST['leave_type'] ?? '');
+
             $start = checkedDate(
                 (string) ($_POST['start_date'] ?? '')
             );
+
             $end = checkedDate(
                 (string) ($_POST['end_date'] ?? '')
             );
+
             $reason = trim(
                 (string) ($_POST['reason'] ?? '')
             );
@@ -121,29 +249,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $stmt = $pdo->prepare(
-                "SELECT id FROM employees
+                "SELECT id, department_id
+                 FROM employees
                  WHERE user_id = ?
                    AND employment_status = 'Active'
                    AND deleted_at IS NULL
+                 LIMIT 1
                  FOR UPDATE"
             );
 
-            $stmt->execute([$actor]);
-            $employeeId = $stmt->fetchColumn();
+            $stmt->execute([$actorId]);
+            $employee = $stmt->fetch(PDO::FETCH_ASSOC);
 
-            if (!$employeeId) {
+            if (!$employee) {
                 throw new RuntimeException(
                     'Your Employee login must be linked to an active employee record.'
                 );
             }
 
-            // PREVENT OVERLAPPING REQUESTS
+            $employeeId = (int) $employee['id'];
+            $employeeDepartmentId = (int) $employee['department_id'];
+
             $stmt = $pdo->prepare(
                 "SELECT COUNT(*)
                  FROM leave_requests
                  WHERE employee_id = ?
                    AND deleted_at IS NULL
-                   AND status IN ('Pending', 'Approved')
+                   AND status IN ('Pending', 'Pending Manager Review', 'Pending HR Review', 'Pending Admin Review', 'Approved')
                    AND start_date <= ?
                    AND end_date >= ?"
             );
@@ -161,15 +293,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $stmt = $pdo->prepare(
-                'INSERT INTO leave_requests
+                "INSERT INTO leave_requests
                  (
                     employee_id,
                     leave_type,
                     start_date,
                     end_date,
-                    reason
+                    reason,
+                    status,
+                    approval_stage
                  )
-                 VALUES (?, ?, ?, ?, ?)'
+                 VALUES (?, ?, ?, ?, ?, 'Pending', 'manager')"
             );
 
             $stmt->execute([
@@ -184,53 +318,91 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             leaveAudit(
                 $pdo,
-                $actor,
-                $actor,
+                $actorId,
+                $actorId,
                 'LEAVE_REQUEST',
                 $requestId
             );
 
-            $message = 'Leave request submitted!';
+            $employeeName = (string) $user['full_name'];
 
-        // EMPLOYEE CANCELS PENDING REQUEST
+            $notificationMessage =
+                $employeeName .
+                ' submitted a ' . $type .
+                ' leave request from ' .
+                $start->format('M d, Y') .
+                ' to ' .
+                $end->format('M d, Y') .
+                '. Please review this request.';
+
+            notifyLeaveRole(
+                $pdo,
+                'department_manager',
+                $employeeDepartmentId,
+                'New Department Leave Request',
+                $notificationMessage,
+                $leaveLink,
+                $requestId
+            );
+
+            $message = 'Leave request submitted! It is now waiting for your Department Manager review.';
+
+        /*
+        |--------------------------------------------------------------------------
+        | EMPLOYEE CANCELS REQUEST
+        |--------------------------------------------------------------------------
+        */
         } elseif ($action === 'cancel' && $isEmployee) {
             $id = positiveId($_POST['request_id'] ?? null);
 
             $stmt = $pdo->prepare(
-                'SELECT lr.status
+                'SELECT lr.status, lr.approval_stage
                  FROM leave_requests lr
-                 JOIN employees e
-                   ON e.id = lr.employee_id
+                 INNER JOIN employees e ON e.id = lr.employee_id
                  WHERE lr.id = ?
                    AND e.user_id = ?
                    AND lr.deleted_at IS NULL
                  FOR UPDATE'
             );
 
-            $stmt->execute([$id, $actor]);
+            $stmt->execute([$id, $actorId]);
+            $request = $stmt->fetch(PDO::FETCH_ASSOC);
 
-            if ($stmt->fetchColumn() !== 'Pending') {
+            if (
+                !$request ||
+                $request['status'] !== 'Pending' ||
+                $request['approval_stage'] !== 'manager'
+            ) {
                 throw new RuntimeException(
-                    'Only your own pending request can be cancelled.'
+                    'You can only cancel a request that is still waiting for Department Manager review.'
                 );
             }
 
             $stmt = $pdo->prepare(
                 "UPDATE leave_requests
-                 SET status = 'Cancelled'
+                 SET status = 'Cancelled',
+                     approval_stage = 'completed'
                  WHERE id = ?"
             );
 
             $stmt->execute([$id]);
 
             leaveAudit(
-                $pdo, $actor, $actor, 'LEAVE_CANCEL', $id
+                $pdo,
+                $actorId,
+                $actorId,
+                'LEAVE_CANCEL',
+                $id
             );
 
-            $message = 'Pending request cancelled.';
+            $message = 'Leave request cancelled.';
 
-        // HR / ADMIN APPROVES OR REJECTS
-        } elseif ($action === 'review' && $isHR) {
+        /*
+        |--------------------------------------------------------------------------
+        | MANAGER / HR / ADMIN REVIEW
+        |--------------------------------------------------------------------------
+        */
+        } elseif ($action === 'review' && $canReview) {
             $id = positiveId($_POST['request_id'] ?? null);
 
             $decision = (string) ($_POST['decision'] ?? '');
@@ -251,18 +423,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
             }
 
-            if (
-                $decision === 'Approved' &&
-                !in_array($paid, ['0', '1'], true)
-            ) {
-                throw new RuntimeException('Choose Paid or Unpaid.');
-            }
-
             $stmt = $pdo->prepare(
-                'SELECT lr.*, e.user_id
+                'SELECT
+                    lr.*,
+                    e.user_id,
+                    e.department_id,
+                    e.full_name
                  FROM leave_requests lr
-                 JOIN employees e
-                   ON e.id = lr.employee_id
+                 INNER JOIN employees e ON e.id = lr.employee_id
                  WHERE lr.id = ?
                  FOR UPDATE'
             );
@@ -276,11 +444,51 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $r['status'] !== 'Pending'
             ) {
                 throw new RuntimeException(
-                    'Only pending, non-archived leave can be reviewed.'
+                    'This leave request is no longer pending or has been archived.'
                 );
             }
 
-            if ($decision === 'Approved') {
+            $stage = (string) ($r['approval_stage'] ?? '');
+
+            if ($stage === 'manager') {
+                if (!$isDepartmentManager) {
+                    throw new RuntimeException(
+                        'This request is waiting for Department Manager review.'
+                    );
+                }
+
+                if ((int) $r['department_id'] !== $managerDepartmentId) {
+                    throw new RuntimeException(
+                        'You can only review leave requests from your assigned department.'
+                    );
+                }
+            } elseif ($stage === 'hr') {
+                if (!$isHR) {
+                    throw new RuntimeException(
+                        'This request is waiting for HR Officer review.'
+                    );
+                }
+            } elseif ($stage === 'admin') {
+                if (!$isAdmin) {
+                    throw new RuntimeException(
+                        'This request is waiting for Administrator final approval.'
+                    );
+                }
+            } else {
+                throw new RuntimeException(
+                    'Invalid approval stage for this leave request.'
+                );
+            }
+
+            if ($stage === 'admin' && $decision === 'Approved') {
+                if (!in_array($paid, ['0', '1'], true)) {
+                    throw new RuntimeException(
+                        'Administrator must choose Paid or Unpaid.'
+                    );
+                }
+            }
+
+            if ($decision === 'Approved' && $stage === 'admin') {
                 $stmt = $pdo->prepare(
                     "SELECT COUNT(*)
                      FROM leave_requests
@@ -306,46 +514,224 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
-            $stmt = $pdo->prepare(
-                'UPDATE leave_requests
-                 SET status = ?,
-                     is_paid = ?,
-                     review_note = ?,
-                     reviewed_by = ?,
-                     reviewed_at = NOW()
-                 WHERE id = ?'
-            );
+            $employeeUserId = $r['user_id'] === null
+                ? null
+                : (int) $r['user_id'];
 
-            $stmt->execute([
-                $decision,
-                $decision === 'Approved' ? (int) $paid : null,
-                $note !== '' ? $note : null,
-                $actor,
-                $id
-            ]);
+            if ($decision === 'Rejected') {
+                if ($stage === 'manager') {
+                    $stmt = $pdo->prepare(
+                        "UPDATE leave_requests
+                         SET status = 'Rejected',
+                             approval_stage = 'completed',
+                             manager_reviewed_by = ?,
+                             manager_reviewed_at = NOW(),
+                             manager_review_note = ?,
+                             review_note = ?,
+                             reviewed_by = ?,
+                             reviewed_at = NOW()
+                         WHERE id = ?"
+                    );
+                } elseif ($stage === 'hr') {
+                    $stmt = $pdo->prepare(
+                        "UPDATE leave_requests
+                         SET status = 'Rejected',
+                             approval_stage = 'completed',
+                             hr_reviewed_by = ?,
+                             hr_reviewed_at = NOW(),
+                             hr_review_note = ?,
+                             review_note = ?,
+                             reviewed_by = ?,
+                             reviewed_at = NOW()
+                         WHERE id = ?"
+                    );
+                } else {
+                    $stmt = $pdo->prepare(
+                        "UPDATE leave_requests
+                         SET status = 'Rejected',
+                             approval_stage = 'completed',
+                             review_note = ?,
+                             reviewed_by = ?,
+                             reviewed_at = NOW()
+                         WHERE id = ?"
+                    );
+                }
 
-            leaveAudit(
-                $pdo,
-                $actor,
-                $r['user_id'] === null ? null : (int) $r['user_id'],
-                'LEAVE_REVIEW',
-                $id
-            );
+                if ($stage === 'manager' || $stage === 'hr') {
+                    $stmt->execute([
+                        $actorId,
+                        $note,
+                        $note,
+                        $actorId,
+                        $id
+                    ]);
+                } else {
+                    $stmt->execute([
+                        $note,
+                        $actorId,
+                        $id
+                    ]);
+                }
 
-            $message = 'Leave request ' . strtolower($decision) . '.';
+                leaveAudit(
+                    $pdo,
+                    $actorId,
+                    $employeeUserId,
+                    strtoupper($stage) . '_LEAVE_REJECT',
+                    $id
+                );
 
-        // HR / ADMIN ARCHIVES OR RESTORES
+                notifyLeaveEmployee(
+                    $pdo,
+                    $employeeUserId,
+                    $id,
+                    (string) $r['leave_type'],
+                    'Rejected',
+                    $note,
+                    $leaveLink
+                );
+
+                $message = 'Leave request rejected. The employee has been notified.';
+
+            } elseif ($stage === 'manager') {
+                $stmt = $pdo->prepare(
+                    "UPDATE leave_requests
+                     SET status = 'Pending',
+                         approval_stage = 'hr',
+                         manager_reviewed_by = ?,
+                         manager_reviewed_at = NOW(),
+                         manager_review_note = ?
+                     WHERE id = ?"
+                );
+
+                $stmt->execute([
+                    $actorId,
+                    $note !== '' ? $note : null,
+                    $id
+                ]);
+
+                leaveAudit(
+                    $pdo,
+                    $actorId,
+                    $employeeUserId,
+                    'MANAGER_LEAVE_APPROVE_FORWARD_HR',
+                    $id
+                );
+
+                $notificationMessage =
+                    'Department Manager approved leave request #' .
+                    $id . ' for ' . $r['full_name'] .
+                    '. Please review and forward this request.';
+
+                notifyLeaveRole(
+                    $pdo,
+                    'hr_officer',
+                    null,
+                    'Leave Request Awaiting HR Review',
+                    $notificationMessage,
+                    $leaveLink,
+                    $id
+                );
+
+                $message = 'Leave request approved and forwarded to HR Officer.';
+
+            } elseif ($stage === 'hr') {
+                $stmt = $pdo->prepare(
+                    "UPDATE leave_requests
+                     SET status = 'Pending',
+                         approval_stage = 'admin',
+                         hr_reviewed_by = ?,
+                         hr_reviewed_at = NOW(),
+                         hr_review_note = ?
+                     WHERE id = ?"
+                );
+
+                $stmt->execute([
+                    $actorId,
+                    $note !== '' ? $note : null,
+                    $id
+                ]);
+
+                leaveAudit(
+                    $pdo,
+                    $actorId,
+                    $employeeUserId,
+                    'HR_LEAVE_APPROVE_FORWARD_ADMIN',
+                    $id
+                );
+
+                $notificationMessage =
+                    'HR Officer approved leave request #' .
+                    $id . ' for ' . $r['full_name'] .
+                    '. Administrator final review is required.';
+
+                notifyLeaveRole(
+                    $pdo,
+                    'administrator',
+                    null,
+                    'Leave Request Awaiting Final Approval',
+                    $notificationMessage,
+                    $leaveLink,
+                    $id
+                );
+
+                $message = 'Leave request approved and forwarded to Administrator.';
+
+            } elseif ($stage === 'admin') {
+                $stmt = $pdo->prepare(
+                    "UPDATE leave_requests
+                     SET status = 'Approved',
+                         approval_stage = 'completed',
+                         is_paid = ?,
+                         review_note = ?,
+                         reviewed_by = ?,
+                         reviewed_at = NOW()
+                     WHERE id = ?"
+                );
+
+                $stmt->execute([
+                    (int) $paid,
+                    $note !== '' ? $note : null,
+                    $actorId,
+                    $id
+                ]);
+
+                leaveAudit(
+                    $pdo,
+                    $actorId,
+                    $employeeUserId,
+                    'ADMIN_LEAVE_FINAL_APPROVAL',
+                    $id
+                );
+
+                notifyLeaveEmployee(
+                    $pdo,
+                    $employeeUserId,
+                    $id,
+                    (string) $r['leave_type'],
+                    'Approved',
+                    $note,
+                    $leaveLink
+                );
+
+                $message = 'Leave request finally approved. The employee has been notified.';
+            }
+
+        /*
+        |--------------------------------------------------------------------------
+        | ARCHIVE / RESTORE
+        |--------------------------------------------------------------------------
+        */
         } elseif (
             in_array($action, ['archive', 'restore'], true) &&
-            $isHR
+            $isHRManagement
         ) {
             $id = positiveId($_POST['request_id'] ?? null);
 
             $stmt = $pdo->prepare(
                 'SELECT lr.*, e.user_id
                  FROM leave_requests lr
-                 JOIN employees e
-                   ON e.id = lr.employee_id
+                 INNER JOIN employees e ON e.id = lr.employee_id
                  WHERE lr.id = ?
                  FOR UPDATE'
             );
@@ -376,14 +762,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new RuntimeException('Record is not archived.');
                 }
 
-                if (in_array($r['status'], ['Pending', 'Approved'], true)) {
+                if (
+                    in_array(
+                        $r['status'],
+                        ['Pending', 'Pending Manager Review', 'Pending HR Review', 'Pending Admin Review', 'Approved'],
+                        true
+                    )
+                ) {
                     $check = $pdo->prepare(
                         "SELECT COUNT(*)
                          FROM leave_requests
                          WHERE employee_id = ?
                            AND id <> ?
                            AND deleted_at IS NULL
-                           AND status IN ('Pending', 'Approved')
+                           AND status IN ('Pending', 'Pending Manager Review', 'Pending HR Review', 'Pending Admin Review', 'Approved')
                            AND start_date <= ?
                            AND end_date >= ?"
                     );
@@ -414,9 +806,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $stmt->execute([$id]);
 
+            if ($action === 'archive') {
+                notification_delete_related(
+                    $pdo,
+                    'leave',
+                    $id
+                );
+            }
+
             leaveAudit(
                 $pdo,
-                $actor,
+                $actorId,
                 $r['user_id'] === null ? null : (int) $r['user_id'],
                 $log,
                 $id
@@ -435,6 +835,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
+
         $message = $e->getMessage();
 
     } catch (Throwable $e) {
@@ -443,7 +844,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         error_log($e->getMessage());
-        $message = 'Database error. Check the leave_requests table.';
+        $message = 'Database error. Check the leave_requests table and PHP error log.';
     }
 
     $_SESSION['leave_flash'] = [$kind, $message];
@@ -452,7 +853,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     exit;
 }
 
-// LOAD REQUESTS
+/*
+|--------------------------------------------------------------------------
+| LOAD REQUESTS
+|--------------------------------------------------------------------------
+*/
 $flash = $_SESSION['leave_flash'] ?? null;
 unset($_SESSION['leave_flash']);
 
@@ -461,20 +866,31 @@ $sql = '
         lr.*,
         e.full_name,
         e.employee_code,
+        e.department_id,
         d.department_name
     FROM leave_requests lr
-    JOIN employees e
-      ON e.id = lr.employee_id
-    JOIN departments d
-      ON d.id = e.department_id
+    INNER JOIN employees e ON e.id = lr.employee_id
+    INNER JOIN departments d ON d.id = e.department_id
 ';
 
-if ($isHR) {
+if ($isHRManagement) {
     $requests = $pdo->query(
         $sql .
         ' ORDER BY lr.created_at DESC, lr.id DESC
           LIMIT 300'
-    )->fetchAll();
+    )->fetchAll(PDO::FETCH_ASSOC);
+
+} elseif ($isDepartmentManager) {
+    $stmt = $pdo->prepare(
+        $sql .
+        ' WHERE e.department_id = ?
+          ORDER BY lr.created_at DESC, lr.id DESC
+          LIMIT 300'
+    );
+
+    $stmt->execute([$managerDepartmentId]);
+    $requests = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
 } else {
     $stmt = $pdo->prepare(
         $sql .
@@ -483,8 +899,8 @@ if ($isHR) {
           LIMIT 300'
     );
 
-    $stmt->execute([(int) $user['id']]);
-    $requests = $stmt->fetchAll();
+    $stmt->execute([$actorId]);
+    $requests = $stmt->fetchAll(PDO::FETCH_ASSOC);
 }
 
 $pending = 0;
@@ -519,7 +935,6 @@ foreach ($requests as $r) {
 <link rel="stylesheet" href="../css/style.css">
 
 <style>
-/* MAIN CONTAINER */
 .dashboard-layout {
     min-height: 100vh;
 }
@@ -530,7 +945,6 @@ foreach ($requests as $r) {
     box-sizing: border-box;
 }
 
-/* PAGE CONTENT */
 .leave-content {
     width: 100%;
     max-width: 1400px;
@@ -547,6 +961,10 @@ foreach ($requests as $r) {
     margin: 0 0 7px;
 }
 
+/* =========================================================
+   LEAVE STATISTICS CONTAINERS
+========================================================= */
+
 .leave-stats {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -554,18 +972,40 @@ foreach ($requests as $r) {
     margin: 20px 0;
 }
 
-.leave-stats strong {
+.leave-stats > .dashboard-card {
+    display: block !important;
+    width: 100%;
+    min-width: 0;
+    min-height: 110px;
+    padding: 22px 24px !important;
+    background: #FFFFFF !important;
+    border: 1px solid #E5E7EB !important;
+    border-radius: 16px !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05) !important;
+    box-sizing: border-box;
+}
+
+.leave-stats > .dashboard-card strong {
     display: block;
-    color: var(--green-dark);
+    color: #DA291C;
     font-size: 31px;
     margin-top: 8px;
 }
 
+/* =========================================================
+   LEAVE PANELS - MATCH ATTENDANCE CONTAINER DESIGN
+========================================================= */
+
 .leave-panel {
+    display: block !important;
     width: 100%;
+    max-width: 100%;
     margin: 20px 0;
-    padding: 24px;
-    border-radius: 14px;
+    padding: 24px !important;
+    background: #FFFFFF !important;
+    border: 1px solid #E5E7EB !important;
+    border-radius: 16px !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05) !important;
     box-sizing: border-box;
 }
 
@@ -573,6 +1013,10 @@ foreach ($requests as $r) {
     font-size: 23px;
     margin: 0 0 18px;
 }
+
+/* =========================================================
+   LEAVE FORM
+========================================================= */
 
 .leave-form {
     display: grid;
@@ -616,8 +1060,12 @@ foreach ($requests as $r) {
     grid-column: 1 / -1;
 }
 
+/* =========================================================
+   BUTTONS
+========================================================= */
+
 .leave-btn {
-    background: var(--green);
+    background: #DA291C;
     color: white;
     border: 0;
     border-radius: 9px;
@@ -626,9 +1074,13 @@ foreach ($requests as $r) {
     cursor: pointer;
 }
 
+.leave-btn:hover {
+    background: #B51F16;
+}
+
 .leave-btn.secondary {
-    background: var(--light-green);
-    color: var(--green-dark);
+    background: #FFC72C;
+    color: #252525;
 }
 
 .leave-btn.danger {
@@ -652,6 +1104,10 @@ foreach ($requests as $r) {
     flex: 1;
     min-width: 155px;
 }
+
+/* =========================================================
+   LEAVE TABLE
+========================================================= */
 
 .leave-scroll {
     width: 100%;
@@ -684,15 +1140,10 @@ foreach ($requests as $r) {
     display: inline-block;
     border-radius: 20px;
     padding: 7px 11px;
-    background: var(--light-green);
-    color: var(--green-dark);
+    background: #fff3cd;
+    color: #795b20;
     font-weight: bold;
     font-size: 13px;
-}
-
-.leave-status.Pending {
-    background: #f9f0d9;
-    color: #795b20;
 }
 
 .leave-status.Rejected,
@@ -702,6 +1153,15 @@ foreach ($requests as $r) {
     color: #9b3434;
 }
 
+.leave-status.Approved {
+    background: #e7f3e8;
+    color: #245b2b;
+}
+
+/* =========================================================
+   NOTIFICATIONS AND NOTES
+========================================================= */
+
 .leave-notice {
     padding: 14px;
     border-radius: 10px;
@@ -709,8 +1169,8 @@ foreach ($requests as $r) {
 }
 
 .leave-notice.success {
-    background: var(--light-green);
-    color: var(--green-dark);
+    background: #e7f3e8;
+    color: #245b2b;
 }
 
 .leave-notice.error {
@@ -724,12 +1184,19 @@ foreach ($requests as $r) {
     line-height: 1.6;
 }
 
+/* =========================================================
+   LEAVE DIALOGS
+========================================================= */
+
 .leave-dialog {
     width: min(460px, 95vw);
-    border: 1px solid var(--border);
-    border-radius: 18px;
+    border: 1px solid #E5E7EB;
+    border-radius: 16px;
     padding: 24px;
     color: var(--text);
+    background: #FFFFFF;
+    box-shadow: 0 15px 45px rgba(0, 0, 0, 0.18);
+    box-sizing: border-box;
 }
 
 .leave-dialog::backdrop {
@@ -738,6 +1205,10 @@ foreach ($requests as $r) {
 
 .leave-dialog h3 {
     margin: 0 0 14px;
+}
+
+.leave-dialog p {
+    line-height: 1.6;
 }
 
 .leave-dialog label {
@@ -773,7 +1244,7 @@ foreach ($requests as $r) {
     height: 38px;
     border-radius: 9px;
     border: 1px solid var(--border);
-    background: var(--light-green);
+    background: #FFC72C;
     font-size: 24px;
     cursor: pointer;
 }
@@ -790,12 +1261,113 @@ foreach ($requests as $r) {
     cursor: pointer;
 }
 
-/* RESPONSIVE */
-@media (max-width: 1000px) {
-    .leave-content {
-        max-width: 100%;
-    }
+/* =========================================================
+   LOGOUT DIALOG
+========================================================= */
+
+#logoutDialog {
+    width: min(420px, calc(100vw - 32px));
+    max-width: 420px;
+    box-sizing: border-box;
+    padding: 26px;
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    background: #ffffff;
+    color: #252525;
+    box-shadow: 0 18px 55px rgba(0, 0, 0, .22);
 }
+
+#logoutDialog::backdrop {
+    background: rgba(0, 0, 0, .55);
+    backdrop-filter: blur(2px);
+}
+
+#logoutDialog h3 {
+    margin: 0 0 10px;
+    color: #252525;
+    font-size: 21px;
+    font-weight: 800;
+}
+
+#logoutDialog p {
+    margin: 0;
+    color: #555555;
+    line-height: 1.6;
+}
+
+#logoutDialog .dialog-actions {
+    display: flex !important;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+    width: 100%;
+    margin-top: 24px;
+}
+
+#logoutDialog .dialog-actions form {
+    display: flex !important;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: auto !important;
+    min-width: 0;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+#logoutDialog .dialog-actions button {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    visibility: visible !important;
+    opacity: 1 !important;
+    position: static !important;
+    width: auto !important;
+    min-width: 105px;
+    min-height: 42px;
+    height: auto !important;
+    padding: 11px 18px !important;
+    border: 1px solid #d7d7d7 !important;
+    border-radius: 9px !important;
+    font-family: inherit;
+    font-size: 14px !important;
+    font-weight: 700 !important;
+    line-height: 1.3 !important;
+    letter-spacing: normal !important;
+    text-align: center;
+    text-indent: 0 !important;
+    text-transform: none !important;
+    white-space: nowrap !important;
+    overflow: visible !important;
+    clip: auto !important;
+    cursor: pointer;
+    box-sizing: border-box;
+}
+
+#logoutDialog .dialog-actions .dialog-btn {
+    background: #ffffff !important;
+    color: #252525 !important;
+}
+
+#logoutDialog .dialog-actions .dialog-btn.confirm {
+    background: var(--confirm) !important;
+    color: #ffffff !important;
+    border-color: var(--confirm) !important;
+}
+
+#logoutDialog .dialog-actions .dialog-btn.confirm:hover {
+    background: var(--confirm-dark) !important;
+    border-color: var(--confirm-dark) !important;
+}
+
+#logoutDialog .dialog-actions .dialog-btn:focus-visible {
+    outline: 3px solid rgba(255, 199, 44, .8);
+    outline-offset: 3px;
+}
+
+/* =========================================================
+   RESPONSIVE
+========================================================= */
 
 @media (max-width: 850px) {
     .dashboard-main {
@@ -803,7 +1375,7 @@ foreach ($requests as $r) {
     }
 
     .leave-panel {
-        padding: 18px;
+        padding: 18px !important;
     }
 }
 
@@ -824,7 +1396,7 @@ foreach ($requests as $r) {
     }
 
     .leave-panel {
-        padding: 15px;
+        padding: 15px !important;
     }
 
     .leave-heading h1 {
@@ -840,6 +1412,15 @@ foreach ($requests as $r) {
         width: 100%;
         min-width: 0;
     }
+
+    #logoutDialog .dialog-actions {
+        gap: 8px;
+    }
+
+    #logoutDialog .dialog-actions button {
+        min-width: 95px;
+        padding: 11px 13px !important;
+    }
 }
 </style>
 </head>
@@ -854,15 +1435,11 @@ foreach ($requests as $r) {
 <header class="topbar">
     <div>
         <strong>McDonald's San Pedro Bayan</strong>
-        <div class="muted">
-            HR &amp; Payroll Management System
-        </div>
+        <div class="muted">HR &amp; Payroll Management System</div>
     </div>
 
     <span class="role-tag">
-        <?= escape(
-            ucwords(str_replace('_', ' ', $role))
-        ) ?>
+        <?= escape(ucwords(str_replace('_', ' ', $role))) ?>
     </span>
 </header>
 
@@ -870,15 +1447,27 @@ foreach ($requests as $r) {
 
     <div class="leave-heading">
         <h1>
-            <?= $isHR
-                ? 'Leave Management'
-                : 'My Leave Requests' ?>
+            <?php
+            if ($isHRManagement) {
+                echo 'Leave Management';
+            } elseif ($isDepartmentManager) {
+                echo 'Department Leave Requests';
+            } else {
+                echo 'My Leave Requests';
+            }
+            ?>
         </h1>
 
         <p class="muted">
-            <?= $isHR
-                ? 'Approve or reject employee leave requests.'
-                : 'Submit leave requests and track their status.' ?>
+            <?php
+            if ($isHRManagement) {
+                echo 'Review and manage employee leave requests.';
+            } elseif ($isDepartmentManager) {
+                echo 'Review leave requests submitted by employees in your assigned department.';
+            } else {
+                echo 'Submit leave requests and track their status.';
+            }
+            ?>
         </p>
     </div>
 
@@ -906,119 +1495,83 @@ foreach ($requests as $r) {
     </div>
 
     <?php if ($isEmployee): ?>
-
     <section class="dashboard-card leave-panel">
         <h2>Request Leave</h2>
 
         <form method="POST" action="leave.php" class="leave-form">
-            <input
-                type="hidden"
-                name="csrf_token"
-                value="<?= escape(csrf_token()) ?>"
-            >
-
+            <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
             <input type="hidden" name="action" value="request">
 
             <div class="leave-field">
                 <label for="leaveType">Leave Type</label>
-
                 <select id="leaveType" name="leave_type" required>
                     <option value="">Select Leave Type</option>
-
                     <?php foreach ($leaveTypes as $type): ?>
-                        <option value="<?= escape($type) ?>">
-                            <?= escape($type) ?>
-                        </option>
+                        <option value="<?= escape($type) ?>"><?= escape($type) ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>
 
             <div class="leave-field">
                 <label for="leaveStart">Start Date</label>
-
-                <input
-                    id="leaveStart"
-                    name="start_date"
-                    type="date"
-                    min="<?= escape($today) ?>"
-                    required
-                >
+                <input id="leaveStart" name="start_date" type="date" min="<?= escape($today) ?>" required>
             </div>
 
             <div class="leave-field">
                 <label for="leaveEnd">End Date</label>
-
-                <input
-                    id="leaveEnd"
-                    name="end_date"
-                    type="date"
-                    min="<?= escape($today) ?>"
-                    required
-                >
+                <input id="leaveEnd" name="end_date" type="date" min="<?= escape($today) ?>" required>
             </div>
 
             <div class="leave-field leave-wide">
                 <label for="leaveReason">Reason</label>
-
-                <textarea
-                    id="leaveReason"
-                    name="reason"
-                    minlength="10"
-                    maxlength="1000"
-                    required
-                ></textarea>
+                <textarea id="leaveReason" name="reason" minlength="10" maxlength="1000" required></textarea>
             </div>
 
             <div class="leave-wide">
-                <button class="leave-btn" type="submit">
-                    Submit Leave Request
-                </button>
+                <button class="leave-btn" type="submit">Submit Leave Request</button>
             </div>
         </form>
 
         <p class="leave-note">
-            Requests for today or later, up to 60 calendar
-            days. Paid or Unpaid is decided by HR/Admin.
+            Requests for today or later, up to 60 calendar days.
+            Paid or Unpaid is decided by the Administrator during final approval.
         </p>
     </section>
-
     <?php endif; ?>
 
     <section class="dashboard-card leave-panel">
-
         <h2>
-            <?= $isHR
-                ? 'All Leave Requests'
-                : 'My Leave History' ?>
+            <?php
+            if ($isHRManagement) {
+                echo 'All Leave Requests';
+            } elseif ($isDepartmentManager) {
+                echo 'My Department Leave Requests';
+            } else {
+                echo 'My Leave History';
+            }
+            ?>
         </h2>
 
         <div class="leave-tools">
-            <input
-                class="leave-search"
-                type="search"
-                id="leaveSearch"
-                placeholder="Search employee or leave type..."
-            >
+            <input class="leave-search" type="search" id="leaveSearch" placeholder="Search employee or leave type...">
 
             <select class="leave-filter" id="leaveFilter">
                 <option value="">All Statuses</option>
-                <option>Pending</option>
-                <option>Approved</option>
-                <option>Rejected</option>
-                <option>Cancelled</option>
-                <option>Archived</option>
+                <option value="Pending">Pending</option>
+                <option value="Approved">Approved</option>
+                <option value="Rejected">Rejected</option>
+                <option value="Cancelled">Cancelled</option>
+                <option value="Archived">Archived</option>
             </select>
         </div>
 
         <div class="leave-scroll">
             <table class="leave-table" id="leaveTable">
-
                 <thead>
                     <tr>
-                        <?php if ($isHR): ?>
+                        <?php if ($canReview): ?>
                             <th>Employee</th>
                         <?php endif; ?>
-
                         <th>Type</th>
                         <th>Dates</th>
                         <th>Reason</th>
@@ -1028,102 +1581,101 @@ foreach ($requests as $r) {
                 </thead>
 
                 <tbody>
+                <?php if (!$requests): ?>
+                    <tr>
+                        <td colspan="<?= $canReview ? 6 : 5 ?>">
+                            <span class="muted">No leave requests found.</span>
+                        </td>
+                    </tr>
+                <?php endif; ?>
 
                 <?php foreach ($requests as $r): ?>
                     <?php
                     $archived = $r['deleted_at'] !== null;
+                    $stage = (string) ($r['approval_stage'] ?? '');
+                    $isPending = $r['status'] === 'Pending';
+
+                    $canActOnRequest = !$archived && $isPending && (
+                        ($isDepartmentManager && $stage === 'manager'
+                            && (int) $r['department_id'] === $managerDepartmentId)
+                        || ($isHR && $stage === 'hr')
+                        || ($isAdmin && $stage === 'admin')
+                    );
+
+                    $stageLabel = [
+                        'manager' => 'Waiting for Department Manager',
+                        'hr' => 'Waiting for HR Officer',
+                        'admin' => 'Waiting for Administrator',
+                        'completed' => 'Completed'
+                    ][$stage] ?? 'Unknown Stage';
                     ?>
 
                     <tr
                         data-status="<?= escape($r['status']) ?>"
                         data-archived="<?= $archived ? '1' : '0' ?>"
                     >
-
-                        <?php if ($isHR): ?>
+                        <?php if ($canReview): ?>
                             <td>
-                                <strong>
-                                    <?= escape($r['full_name']) ?>
-                                </strong>
-
+                                <strong><?= escape($r['full_name']) ?></strong>
                                 <small>
-                                    <?= escape(
-                                        $r['employee_code'] .
-                                        ' · ' .
-                                        $r['department_name']
-                                    ) ?>
+                                    <?= escape($r['employee_code'] . ' · ' . $r['department_name']) ?>
                                 </small>
                             </td>
                         <?php endif; ?>
 
                         <td>
                             <?= escape($r['leave_type']) ?>
-
                             <small>
-                                Filed
-                                <?= escape(
-                                    date(
-                                        'M d, Y',
-                                        strtotime($r['created_at'])
-                                    )
-                                ) ?>
+                                Filed <?= escape(date('M d, Y', strtotime($r['created_at']))) ?>
                             </small>
                         </td>
 
                         <td>
                             <?= escape($r['start_date']) ?>
-
-                            <small>
-                                to <?= escape($r['end_date']) ?>
-                            </small>
+                            <small>to <?= escape($r['end_date']) ?></small>
                         </td>
 
-                        <td>
-                            <?= nl2br(escape($r['reason'])) ?>
-                        </td>
+                        <td><?= nl2br(escape($r['reason'])) ?></td>
 
                         <td>
-                            <span class="leave-status <?= $archived
-                                ? 'Archived'
-                                : escape($r['status']) ?>">
-                                <?= $archived
-                                    ? 'Archived'
-                                    : escape($r['status']) ?>
+                            <span class="leave-status <?= $archived ? 'Archived' : escape($r['status']) ?>">
+                                <?= $archived ? 'Archived' : escape($r['status']) ?>
                             </span>
+
+                            <?php if (!$archived && $isPending): ?>
+                                <small><?= escape($stageLabel) ?></small>
+                            <?php endif; ?>
 
                             <?php if ($r['status'] === 'Approved'): ?>
                                 <small>
-                                    <?= (int) $r['is_paid'] === 1
-                                        ? 'Paid'
-                                        : 'Unpaid' ?>
-                                    Leave
+                                    <?= (int) $r['is_paid'] === 1 ? 'Paid' : 'Unpaid' ?> Leave
                                 </small>
                             <?php endif; ?>
 
-                            <?php if ($r['review_note']): ?>
-                                <small>
-                                    HR note:
-                                    <?= escape($r['review_note']) ?>
-                                </small>
+                            <?php if (!empty($r['manager_review_note'])): ?>
+                                <small>Manager: <?= escape($r['manager_review_note']) ?></small>
+                            <?php endif; ?>
+
+                            <?php if (!empty($r['hr_review_note'])): ?>
+                                <small>HR: <?= escape($r['hr_review_note']) ?></small>
+                            <?php endif; ?>
+
+                            <?php if (!empty($r['review_note'])): ?>
+                                <small>Final review: <?= escape($r['review_note']) ?></small>
                             <?php endif; ?>
                         </td>
 
                         <td>
-                            <?php if (
-                                $isHR &&
-                                !$archived &&
-                                $r['status'] === 'Pending'
-                            ): ?>
-
+                            <?php if ($canActOnRequest): ?>
                                 <button
                                     type="button"
                                     class="leave-btn"
                                     data-id="<?= (int) $r['id'] ?>"
                                     data-name="<?= escape($r['full_name']) ?>"
                                     data-decision="Approved"
+                                    data-stage="<?= escape($stage) ?>"
                                     onclick="openReview(this)"
-                                >
-                                    Approve
-                                </button>
+                                ><?= $stage === 'admin' ? 'Final Approve' : 'Approve & Forward' ?></button>
 
                                 <button
                                     type="button"
@@ -1131,29 +1683,25 @@ foreach ($requests as $r) {
                                     data-id="<?= (int) $r['id'] ?>"
                                     data-name="<?= escape($r['full_name']) ?>"
                                     data-decision="Rejected"
+                                    data-stage="<?= escape($stage) ?>"
                                     onclick="openReview(this)"
-                                >
-                                    Reject
-                                </button>
+                                >Reject</button>
 
                             <?php elseif (
                                 $isEmployee &&
                                 !$archived &&
-                                $r['status'] === 'Pending'
+                                $isPending &&
+                                $stage === 'manager'
                             ): ?>
-
                                 <button
                                     type="button"
                                     class="leave-btn secondary"
                                     data-id="<?= (int) $r['id'] ?>"
                                     onclick="openCancel(this)"
-                                >
-                                    Cancel
-                                </button>
-
+                                >Cancel</button>
                             <?php endif; ?>
 
-                            <?php if ($isHR): ?>
+                            <?php if ($isHRManagement): ?>
                                 <button
                                     type="button"
                                     class="leave-dots"
@@ -1161,52 +1709,37 @@ foreach ($requests as $r) {
                                     data-id="<?= (int) $r['id'] ?>"
                                     data-archived="<?= $archived ? '1' : '0' ?>"
                                     onclick="openArchive(this)"
-                                >
-                                    ⋮
-                                </button>
+                                >⋮</button>
                             <?php endif; ?>
                         </td>
-
                     </tr>
                 <?php endforeach; ?>
-
                 </tbody>
             </table>
         </div>
 
         <p class="leave-note">
-            Approved leave is not yet part of salary
-            calculation. Archive does not permanently erase
-            records; Restore is under Archived.
+            Approval follows this sequence: Department Manager → HR Officer → Administrator.
+            Only the assigned reviewer for the current stage can approve or reject the request.
         </p>
-
     </section>
-
 </div>
 </main>
 </div>
 
-<?php if ($isHR): ?>
-
-<!-- REVIEW POPUP -->
+<?php if ($canReview): ?>
 <dialog class="leave-dialog" id="reviewDialog">
     <h3>Review Leave Request</h3>
     <p id="reviewTitle"></p>
 
     <form method="POST" action="leave.php">
-        <input
-            type="hidden"
-            name="csrf_token"
-            value="<?= escape(csrf_token()) ?>"
-        >
-
+        <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
         <input type="hidden" name="action" value="review">
         <input type="hidden" name="request_id" id="reviewId">
         <input type="hidden" name="decision" id="reviewDecision">
 
-        <div id="paidGroup">
+        <div id="paidGroup" hidden>
             <label for="paidOption">Paid or Unpaid</label>
-
             <select id="paidOption" name="is_paid">
                 <option value="">Select classification</option>
                 <option value="1">Paid</option>
@@ -1214,234 +1747,163 @@ foreach ($requests as $r) {
             </select>
         </div>
 
-        <label for="reviewNote">HR Note</label>
-        <textarea
-            id="reviewNote"
-            name="review_note"
-            maxlength="255"
-        ></textarea>
+        <label for="reviewNote">Review Note</label>
+        <textarea id="reviewNote" name="review_note" maxlength="255"></textarea>
 
         <div class="leave-actions">
-            <button
-                type="button"
-                class="dialog-btn"
-                onclick="reviewDialog.close()"
-            >
-                Cancel
-            </button>
-
-            <button
-                type="submit"
-                class="leave-btn"
-                id="reviewSubmit"
-            >
-                Confirm
-            </button>
+            <button type="button" class="dialog-btn" onclick="reviewDialog.close()">Cancel</button>
+            <button type="submit" class="leave-btn" id="reviewSubmit">Confirm</button>
         </div>
     </form>
 </dialog>
+<?php endif; ?>
 
-<!-- THREE-DOT ACTION POPUP -->
+<?php if ($isHRManagement): ?>
 <dialog class="leave-dialog" id="archiveDialog">
     <h3>Leave Record Actions</h3>
     <p id="archiveMessage"></p>
 
     <div class="leave-actions">
-        <button
-            class="dialog-btn"
-            type="button"
-            onclick="archiveDialog.close()"
-        >
-            Cancel
-        </button>
-
-        <button
-            class="leave-btn danger"
-            id="openArchiveConfirm"
-            type="button"
-        >
-            Delete
-        </button>
+        <button class="dialog-btn" type="button" onclick="archiveDialog.close()">Cancel</button>
+        <button class="leave-btn danger" id="openArchiveConfirm" type="button">Delete</button>
     </div>
 </dialog>
 
-<!-- DELETE / RESTORE CONFIRMATION -->
 <dialog class="leave-dialog" id="archiveConfirmDialog">
     <h3 id="archiveTitle">Confirm Delete</h3>
     <p id="archiveConfirmMessage"></p>
 
     <form method="POST" action="leave.php">
-        <input
-            type="hidden"
-            name="csrf_token"
-            value="<?= escape(csrf_token()) ?>"
-        >
-
+        <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
         <input type="hidden" name="request_id" id="archiveId">
         <input type="hidden" name="action" id="archiveAction">
 
         <div class="leave-actions">
-            <button
-                class="dialog-btn"
-                type="button"
-                onclick="archiveConfirmDialog.close()"
-            >
-                Cancel
-            </button>
-
-            <button
-                class="leave-btn danger"
-                type="submit"
-                id="archiveSubmit"
-            >
-                Yes, Delete
-            </button>
+            <button class="dialog-btn" type="button" onclick="archiveConfirmDialog.close()">Cancel</button>
+            <button class="leave-btn danger" type="submit" id="archiveSubmit">Yes, Delete</button>
         </div>
     </form>
 </dialog>
-
 <?php endif; ?>
 
 <?php if ($isEmployee): ?>
-
-<!-- EMPLOYEE CANCEL POPUP -->
 <dialog class="leave-dialog" id="cancelDialog">
     <h3>Cancel Leave Request?</h3>
-    <p>This will cancel your pending request.</p>
+    <p>This will cancel your request while it is still waiting for Department Manager review.</p>
 
     <form method="POST" action="leave.php">
-        <input
-            type="hidden"
-            name="csrf_token"
-            value="<?= escape(csrf_token()) ?>"
-        >
-
+        <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
         <input type="hidden" name="action" value="cancel">
         <input type="hidden" name="request_id" id="cancelId">
 
         <div class="leave-actions">
-            <button
-                class="dialog-btn"
-                type="button"
-                onclick="cancelDialog.close()"
-            >
-                Back
-            </button>
-
-            <button class="leave-btn danger" type="submit">
-                Yes, Cancel
-            </button>
+            <button class="dialog-btn" type="button" onclick="cancelDialog.close()">Back</button>
+            <button class="leave-btn danger" type="submit">Yes, Cancel</button>
         </div>
     </form>
 </dialog>
-
 <?php endif; ?>
 
-<!-- LOGOUT POPUP -->
 <dialog class="confirm-dialog" id="logoutDialog">
     <h3>Confirm Logout</h3>
     <p>Are you sure you want to log out?</p>
 
     <div class="dialog-actions">
         <form method="dialog">
-            <button class="dialog-btn">Cancel</button>
+            <button class="dialog-btn" type="submit">Cancel</button>
         </form>
 
         <form action="../logout.php" method="POST">
-            <input
-                type="hidden"
-                name="csrf_token"
-                value="<?= escape(csrf_token()) ?>"
-            >
-
-            <button class="dialog-btn confirm" type="submit">
-                Log Out
-            </button>
+            <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
+            <button class="dialog-btn confirm" type="submit">Log Out</button>
         </form>
     </div>
 </dialog>
 
 <script>
-// SIDEBAR AND LOGOUT
-document.getElementById('sidebarToggle')
-    .addEventListener('click', () => {
+const sidebarToggle = document.getElementById('sidebarToggle');
+
+if (sidebarToggle) {
+    sidebarToggle.addEventListener('click', () => {
         document.body.classList.toggle('collapsed');
-    });
-
-document.getElementById('openLogout')
-    .addEventListener('click', () => {
-        document.getElementById('logoutDialog').showModal();
-    });
-
-// FILTER LEAVE RECORDS
-function filterLeaves() {
-    const q = document.getElementById('leaveSearch')
-        .value.toLowerCase().trim();
-
-    const status = document.getElementById('leaveFilter')
-        .value;
-
-    document.querySelectorAll(
-        '#leaveTable tbody tr[data-status]'
-    ).forEach(row => {
-        const archived = row.dataset.archived === '1';
-
-        const matches = status === 'Archived'
-            ? archived
-            : !archived && (
-                !status || row.dataset.status === status
-            );
-
-        row.hidden =
-            !matches ||
-            !row.textContent.toLowerCase().includes(q);
     });
 }
 
-document.getElementById('leaveSearch')
-    .addEventListener('input', filterLeaves);
+const openLogout = document.getElementById('openLogout');
+const logoutDialog = document.getElementById('logoutDialog');
 
-document.getElementById('leaveFilter')
-    .addEventListener('change', filterLeaves);
+if (openLogout && logoutDialog) {
+    openLogout.addEventListener('click', (event) => {
+        event.preventDefault();
 
+        if (!logoutDialog.open) {
+            logoutDialog.showModal();
+        }
+    });
+}
+
+function filterLeaves() {
+    const searchInput = document.getElementById('leaveSearch');
+    const filterInput = document.getElementById('leaveFilter');
+
+    const q = searchInput.value.toLowerCase().trim();
+    const status = filterInput.value;
+
+    document.querySelectorAll('#leaveTable tbody tr[data-status]').forEach(row => {
+        const archived = row.dataset.archived === '1';
+
+        const matchesStatus = status === 'Archived'
+            ? archived
+            : !archived && (!status || row.dataset.status === status);
+
+        const matchesSearch = row.textContent.toLowerCase().includes(q);
+
+        row.hidden = !matchesStatus || !matchesSearch;
+    });
+}
+
+document.getElementById('leaveSearch').addEventListener('input', filterLeaves);
+document.getElementById('leaveFilter').addEventListener('change', filterLeaves);
 filterLeaves();
 
-<?php if ($isHR): ?>
-
-// APPROVE OR REJECT
+<?php if ($canReview): ?>
 const reviewDialog = document.getElementById('reviewDialog');
 
 function openReview(button) {
     const approve = button.dataset.decision === 'Approved';
+    const stage = button.dataset.stage;
+    const isFinalAdmin = stage === 'admin';
 
-    document.getElementById('reviewId').value =
-        button.dataset.id;
-
-    document.getElementById('reviewDecision').value =
-        button.dataset.decision;
+    document.getElementById('reviewId').value = button.dataset.id;
+    document.getElementById('reviewDecision').value = button.dataset.decision;
 
     document.getElementById('reviewTitle').textContent =
         (approve ? 'Approve' : 'Reject') +
-        ' request for ' +
-        button.dataset.name + '?';
+        ' request for ' + button.dataset.name + '?';
 
-    document.getElementById('paidGroup').hidden = !approve;
-    document.getElementById('paidOption').required = approve;
-    document.getElementById('paidOption').value = '';
+    const paidGroup = document.getElementById('paidGroup');
+    const paidOption = document.getElementById('paidOption');
 
-    document.getElementById('reviewNote').required = !approve;
-    document.getElementById('reviewNote').value = '';
+    paidGroup.hidden = !(approve && isFinalAdmin);
+    paidOption.required = approve && isFinalAdmin;
+    paidOption.value = '';
+
+    const note = document.getElementById('reviewNote');
+    note.required = !approve;
+    note.value = '';
 
     document.getElementById('reviewSubmit').textContent =
-        approve ? 'Approve' : 'Reject';
+        approve
+            ? (isFinalAdmin ? 'Final Approve' : 'Approve & Forward')
+            : 'Reject';
 
     reviewDialog.showModal();
 }
+<?php endif; ?>
 
-// DELETE OR RESTORE
+<?php if ($isHRManagement): ?>
 const archiveDialog = document.getElementById('archiveDialog');
-const archiveConfirmDialog =
-    document.getElementById('archiveConfirmDialog');
+const archiveConfirmDialog = document.getElementById('archiveConfirmDialog');
 
 let selectedArchive = null;
 
@@ -1460,64 +1922,51 @@ function openArchive(button) {
     archiveDialog.showModal();
 }
 
-document.getElementById('openArchiveConfirm')
-    .addEventListener('click', () => {
-        if (!selectedArchive) return;
+document.getElementById('openArchiveConfirm').addEventListener('click', () => {
+    if (!selectedArchive) {
+        return;
+    }
 
-        document.getElementById('archiveId').value =
-            selectedArchive.id;
+    document.getElementById('archiveId').value = selectedArchive.id;
 
-        document.getElementById('archiveAction').value =
-            selectedArchive.archived ? 'restore' : 'archive';
+    document.getElementById('archiveAction').value =
+        selectedArchive.archived ? 'restore' : 'archive';
 
-        document.getElementById('archiveTitle').textContent =
-            selectedArchive.archived
-                ? 'Restore Record?'
-                : 'Delete Record?';
+    document.getElementById('archiveTitle').textContent =
+        selectedArchive.archived ? 'Restore Record?' : 'Delete Record?';
 
-        document.getElementById('archiveConfirmMessage')
-            .textContent =
-                (selectedArchive.archived ? 'Restore' : 'Archive') +
-                ' leave request #' + selectedArchive.id + '?';
+    document.getElementById('archiveConfirmMessage').textContent =
+        (selectedArchive.archived ? 'Restore' : 'Archive') +
+        ' leave request #' + selectedArchive.id + '?';
 
-        document.getElementById('archiveSubmit').textContent =
-            selectedArchive.archived
-                ? 'Yes, Restore'
-                : 'Yes, Delete';
+    document.getElementById('archiveSubmit').textContent =
+        selectedArchive.archived ? 'Yes, Restore' : 'Yes, Delete';
 
-        archiveDialog.close();
-        archiveConfirmDialog.showModal();
-    });
-
+    archiveDialog.close();
+    archiveConfirmDialog.showModal();
+});
 <?php endif; ?>
 
 <?php if ($isEmployee): ?>
-
-// CANCEL OWN LEAVE REQUEST
 const cancelDialog = document.getElementById('cancelDialog');
 
 function openCancel(button) {
-    document.getElementById('cancelId').value =
-        button.dataset.id;
-
+    document.getElementById('cancelId').value = button.dataset.id;
     cancelDialog.showModal();
 }
 
-// LEAVE DATE VALIDATION
 const startDate = document.getElementById('leaveStart');
 const endDate = document.getElementById('leaveEnd');
 
-startDate.addEventListener('change', () => {
-    endDate.min = startDate.value || '<?= escape($today) ?>';
+if (startDate && endDate) {
+    startDate.addEventListener('change', () => {
+        endDate.min = startDate.value || '<?= escape($today) ?>';
 
-    if (
-        endDate.value &&
-        endDate.value < startDate.value
-    ) {
-        endDate.value = '';
-    }
-});
-
+        if (endDate.value && endDate.value < startDate.value) {
+            endDate.value = '';
+        }
+    });
+}
 <?php endif; ?>
 </script>
 

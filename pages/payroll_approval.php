@@ -1,6 +1,8 @@
 <?php
 require_once __DIR__ . '/../includes/auth.php';
 
+global $pdo;
+
 $user = require_login();
 $role = (string) ($user['role_name'] ?? '');
 
@@ -19,7 +21,7 @@ $canFinalize = $role === 'administrator';
 // HELPER FUNCTIONS
 // ==========================================
 
-function paId($value): int
+function paId(mixed $value): int
 {
     $id = filter_var(
         $value,
@@ -32,7 +34,7 @@ function paId($value): int
         : (int) $id;
 }
 
-function paMoney($value): string
+function paMoney(mixed $value): string
 {
     return '₱' . number_format(
         (float) $value,
@@ -175,15 +177,11 @@ function paValidate(
         )
     )->format('Y-m-d');
 
-    // Payroll cutoff must be completed.
-
     if ($period['end_date'] >= $today) {
         throw new RuntimeException(
             'The payroll cutoff must be completed before finalization.'
         );
     }
-
-    // Verify payroll records.
 
     $stmt = $pdo->prepare(
         'SELECT COUNT(*)
@@ -198,8 +196,6 @@ function paValidate(
             'No payroll records found. Generate a draft first.'
         );
     }
-
-    // Validate payroll financial totals.
 
     $stmt = $pdo->prepare(
         'SELECT COUNT(*)
@@ -249,9 +245,6 @@ function paValidate(
         );
     }
 
-    // Make sure scheduled employees
-    // have payroll records.
-
     $stmt = $pdo->prepare(
         'SELECT COUNT(DISTINCT sh.id)
 
@@ -280,9 +273,6 @@ function paValidate(
             'Some scheduled employees are missing from payroll.'
         );
     }
-
-    // Check unresolved attendance
-    // and absence/leave conflicts.
 
     $stmt = $pdo->prepare(
         "SELECT COUNT(DISTINCT sh.id)
@@ -395,9 +385,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             );
         }
 
-        $pdo->beginTransaction();
+        // Require fresh MFA before finalizing payroll.
+        mfa_require_step_up();
 
-        // Lock selected payroll period.
+        $pdo->beginTransaction();
 
         $stmt = $pdo->prepare(
             'SELECT *
@@ -421,8 +412,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             );
         }
 
-        // Validate records.
-
         paValidate($pdo, $period);
 
         $fingerprint = paFingerprint(
@@ -430,8 +419,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $periodId,
             true
         );
-
-        // Check existing Payslip Review.
 
         $stmt = $pdo->prepare(
             'SELECT
@@ -461,8 +448,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             );
         }
 
-        // Block outdated review.
-
         if (!hash_equals(
             (string) $review['snapshot_hash'],
             $fingerprint
@@ -472,8 +457,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             );
         }
 
-        // Different account must review.
-
         if (
             (int) $review['reviewed_by'] ===
             (int) $user['id']
@@ -482,8 +465,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'The reviewer and final approver must be different accounts.'
             );
         }
-
-        // Finalize period.
 
         $stmt = $pdo->prepare(
             "UPDATE payroll_periods
@@ -499,8 +480,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'Payroll status changed. Refresh the page.'
             );
         }
-
-        // Audit log.
 
         $stmt = $pdo->prepare(
             'INSERT INTO audit_logs
@@ -635,8 +614,6 @@ try {
 
         $periodId = (int) $selected['id'];
 
-        // Employee payroll breakdown.
-
         $stmt = $pdo->prepare(
             'SELECT
                 pr.*,
@@ -658,8 +635,6 @@ try {
         $records = $stmt->fetchAll(
             PDO::FETCH_ASSOC
         );
-
-        // Review information.
 
         $stmt = $pdo->prepare(
             'SELECT
@@ -1108,14 +1083,12 @@ $roleLabel = ucwords(
 
 <div class="dashboard-layout">
 
-    <!-- SHARED SIDEBAR -->
     <?php
     require __DIR__ . '/../includes/sidebar.php';
     ?>
 
     <main class="dashboard-main pa-page">
 
-        <!-- TOPBAR -->
         <header class="topbar">
 
             <div>
@@ -1134,7 +1107,6 @@ $roleLabel = ucwords(
 
         </header>
 
-        <!-- HEADER -->
         <div class="pa-header">
 
             <div>
@@ -1166,7 +1138,6 @@ $roleLabel = ucwords(
 
         </div>
 
-        <!-- NOTICE -->
         <div class="pa-notice">
             <strong>Important:</strong>
             Finalization should only be used after
@@ -1192,7 +1163,6 @@ $roleLabel = ucwords(
 
         <?php endif; ?>
 
-        <!-- PERIOD SELECTION -->
         <section class="pa-panel">
 
             <div class="pa-flex">
@@ -1249,7 +1219,6 @@ $roleLabel = ucwords(
 
         <?php if ($selected): ?>
 
-            <!-- SUMMARY -->
             <div class="pa-stats">
 
                 <div class="pa-stat">
@@ -1284,7 +1253,6 @@ $roleLabel = ucwords(
 
             </div>
 
-            <!-- REVIEW STATUS -->
             <section class="pa-panel">
 
                 <div class="pa-flex">
@@ -1389,7 +1357,6 @@ $roleLabel = ucwords(
 
             </section>
 
-            <!-- PAYROLL TABLE -->
             <section class="pa-panel">
 
                 <div class="pa-flex">
@@ -1499,7 +1466,6 @@ $roleLabel = ucwords(
 
             </section>
 
-            <!-- FINALIZATION -->
             <section class="pa-panel">
 
                 <div class="pa-flex">
@@ -1596,7 +1562,6 @@ $roleLabel = ucwords(
 
 </div>
 
-<!-- CUSTOM FINALIZATION CONFIRMATION -->
 <dialog
     class="pa-dialog"
     id="finalizeDialog"
@@ -1673,7 +1638,6 @@ $roleLabel = ucwords(
 
 </dialog>
 
-<!-- LOGOUT CONFIRMATION -->
 <dialog
     class="confirm-dialog"
     id="logoutDialog"
@@ -1720,8 +1684,6 @@ $roleLabel = ucwords(
 </dialog>
 
 <script>
-// SIDEBAR
-
 document.getElementById(
     'sidebarToggle'
 )?.addEventListener('click', () => {
@@ -1731,8 +1693,6 @@ document.getElementById(
     );
 
 });
-
-// LOGOUT
 
 const logoutDialog = document.getElementById(
     'logoutDialog'
@@ -1753,8 +1713,6 @@ document.getElementById(
     logoutDialog.close();
 
 });
-
-// PAYROLL FINALIZATION
 
 const finalizeDialog = document.getElementById(
     'finalizeDialog'

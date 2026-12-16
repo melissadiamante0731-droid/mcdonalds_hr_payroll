@@ -1,4 +1,3 @@
-
 <?php
 require_once __DIR__ . '/../includes/auth.php';
 
@@ -626,15 +625,18 @@ $employees = $pdo->query(
 )->fetchAll();
 
 $total = count($employees);
-$active = 0;
+
+// Count active employees directly from the database so the statistic
+// uses the same employment_status values displayed in the directory.
+$active = (int) $pdo->query(
+    "SELECT COUNT(*)
+     FROM employees
+     WHERE LOWER(TRIM(employment_status)) = 'active'"
+)->fetchColumn();
+
 $linked = 0;
-
 foreach ($employees as $employee) {
-    if ($employee['employment_status'] === 'Active') {
-        $active++;
-    }
-
-    if ($employee['user_id'] !== null) {
+    if ($employee['user_id'] !== null && (int) $employee['user_id'] > 0) {
         $linked++;
     }
 }
@@ -669,11 +671,38 @@ foreach ($employees as $employee) {
     margin: 0 0 6px;
 }
 
+/* Shared card appearance for the statistic cards and directory panel. */
+.dashboard-card {
+    background: #FFFFFF;
+    border: 1px solid #E7E7E7;
+    border-top: 4px solid #FFC72C;
+    border-radius: 12px;
+    box-shadow: 0 2px 9px rgba(37, 37, 37, .045);
+}
+
 .stats {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 16px;
     margin: 20px 0;
+    align-items: stretch;
+}
+
+.stats > .dashboard-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-start;
+    min-height: 112px;
+    padding: 20px;
+}
+
+.stats > .dashboard-card > span {
+    display: block;
+    width: 100%;
+    min-height: 20px;
+    margin: 0;
+    line-height: 1.35;
 }
 
 .stats strong {
@@ -681,6 +710,10 @@ foreach ($employees as $employee) {
     color: var(--green-dark);
     font-size: 30px;
     margin-top: 6px;
+}
+
+.employees-directory-panel {
+    padding: 22px;
 }
 
 .action-btn {
@@ -973,7 +1006,7 @@ tr[hidden] {
         </div>
 
         <!-- EMPLOYEE DIRECTORY -->
-        <section class="dashboard-card">
+        <section class="dashboard-card employees-directory-panel">
 
             <h2>Employee Directory</h2>
 

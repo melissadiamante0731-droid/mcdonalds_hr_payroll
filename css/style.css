@@ -1,4 +1,3 @@
-
 /* =====================================================
    McDONALD'S SAN PEDRO BAYAN
    HR & PAYROLL MANAGEMENT SYSTEM
@@ -10,29 +9,31 @@
     --green: #DA291C;
     --green-dark: #B51F16;
     --light-green: #FCEAE8;
-
     --primary: #DA291C;
     --primary-dark: #B51F16;
     --primary-light: #FCEAE8;
-
     --yellow: #FFC72C;
     --charcoal: #252525;
-
     --background: #F5F5F5;
     --white: #FFFFFF;
     --text: #252525;
     --muted: #777777;
-    --border: #E5E5E5;
-
+    --border: #E0E0E0;
     --success: #DA291C;
-    --success-bg: #E5F4EA;
+    --success-bg: #FCEAE8;
+    --confirm: #198754;
+    --confirm-dark: #146C43;
     --warning: #956700;
     --warning-bg: #FFF3CD;
     --danger: #DA291C;
     --danger-bg: #FCEAE8;
-
-    --shadow: 0 3px 12px rgba(0,0,0,.05);
+    --shadow: 0 2px 9px rgba(0,0,0,.045);
     --radius: 12px;
+
+    --container-border: #D8D8D8;
+    --container-border-soft: #E7E7E7;
+    --container-radius: 12px;
+    --container-shadow: 0 2px 9px rgba(37,37,37,.045);
 }
 
 * {
@@ -51,15 +52,23 @@ body {
     color: var(--text);
 }
 
-button,
-input,
-select,
-textarea {
+button, input, select, textarea {
     font: inherit;
 }
 
 button {
     cursor: pointer;
+}
+
+.dialog-btn.confirm {
+    background: var(--confirm);
+    border-color: var(--confirm);
+    color: var(--white);
+}
+
+.dialog-btn.confirm:hover {
+    background: var(--confirm-dark);
+    border-color: var(--confirm-dark);
 }
 
 a {
@@ -90,6 +99,7 @@ img {
     max-width: 1050px;
     min-height: 580px;
     background: white;
+    border: 1px solid var(--container-border);
     border-radius: 18px;
     overflow: hidden;
     box-shadow: 0 14px 45px rgba(0,0,0,.10);
@@ -260,15 +270,19 @@ form select:focus {
 
 .dashboard-layout {
     display: flex;
+    width: 100%;
+    max-width: none;
     min-height: 100vh;
     background: var(--background);
 }
 
 .dashboard-main,
 .dashboard-main.dh {
-    flex: 1;
+    flex: 1 1 auto;
+    width: 0;
+    max-width: none;
     min-width: 0;
-    padding: 25px 30px;
+    padding: 28px 32px 34px 38px;
     background: var(--background);
     color: var(--text);
     overflow-x: hidden;
@@ -291,50 +305,113 @@ form select:focus {
     flex-shrink: 0;
     min-height: 100vh;
     background: var(--charcoal);
-    border-right: 1px solid #383838;
-    padding: 24px 13px;
+    border-right: 1px solid #454545;
+    padding: 22px 13px;
     transition: width .25s ease;
 }
 
 .sidebar-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 65px;
     font-size: 18px;
     font-weight: bold;
     color: white;
-    margin: 18px 10px 35px;
+    margin: 0 0 24px;
+    padding: 12px 10px 20px;
+    background: var(--charcoal);
+    border-bottom: 1px solid #555555;
 }
+
+.sidebar-logo {
+    width: 48px;
+    height: 48px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.sidebar-logo svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.sidebar-brand-text {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.sidebar-brand-text strong {
+    color: #FFC72C;
+    font-size: 19px;
+}
+
+.sidebar-brand-text span {
+    color: #FFFFFF;
+    font-size: 11px;
+}
+
+/* NAVIGATION OUTER CONTAINER */
+
+.sidebar-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    padding: 12px 7px;
+    border: 1px solid #454545;
+    border-radius: 12px;
+    background: #202020;
+}
+
+/* INDIVIDUAL NAVIGATION ITEMS */
 
 .sidebar-item {
     display: flex;
     align-items: center;
     gap: 14px;
     width: 100%;
-    padding: 13px 14px;
-    margin-bottom: 7px;
-    border-radius: 8px;
+    min-height: 47px;
+    padding: 11px 12px;
+    margin: 0;
+    border: 1px solid #484848;
+    border-radius: 9px;
     text-decoration: none;
     color: #EEEEEE;
-    border: none;
-    background: transparent;
+    background: #292929;
     cursor: pointer;
     text-align: left;
-    transition: background .2s, color .2s;
+    transition: background .2s, color .2s, border-color .2s;
 }
+
+/* ACTIVE NAVIGATION */
 
 .sidebar-item.active {
     background: var(--primary);
+    border: 1px solid var(--yellow);
     color: white;
     font-weight: bold;
+    box-shadow: inset 3px 0 0 var(--yellow);
 }
 
+/* HOVER NAVIGATION */
+
 .sidebar-item:hover {
-    background: #414141;
+    background: #383838;
+    border-color: var(--yellow);
     color: var(--yellow);
 }
 
 .sidebar-item.active:hover {
     background: var(--primary-dark);
+    border-color: var(--yellow);
     color: white;
 }
+
+/* NAVIGATION ICON */
 
 .sidebar-icon {
     width: 26px;
@@ -343,32 +420,113 @@ form select:focus {
     font-size: 21px;
 }
 
+/* SIDEBAR TOGGLE */
+
 .toggle-btn {
-    border: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    margin-bottom: 16px;
+    border: 1px solid #FFC72C;
     background: var(--primary);
     color: white;
     padding: 10px 14px;
     border-radius: 8px;
     cursor: pointer;
+    transition: .2s ease;
 }
 
 .toggle-btn:hover {
     background: var(--primary-dark);
+    border-color: white;
 }
 
-/* COLLAPSED SIDEBAR */
+/* =====================================================
+   SIDEBAR LOGOUT CONTAINER
+===================================================== */
+
+.sidebar-bottom {
+    margin-top: 20px;
+    padding: 13px 7px 7px;
+    border: 1px solid #454545;
+    border-radius: 12px;
+    background: #202020;
+}
+
+.sidebar-divider {
+    height: 1px;
+    margin: 0 5px 12px;
+    background: #555555;
+}
+
+.sidebar-bottom .sidebar-item {
+    min-height: 45px;
+    margin: 0;
+    border: 1px solid #484848;
+    border-radius: 9px;
+    background: #292929;
+}
+
+/* MCDONALD'S RED LOGOUT BUTTON */
+
+.sidebar-bottom .sidebar-item.logout-sidebar {
+    background: #DA291C;
+    border: 1px solid #DA291C;
+    color: #FFFFFF;
+}
+
+.sidebar-bottom .sidebar-item.logout-sidebar:hover {
+    background: #B51F16;
+    border-color: #FFC72C;
+    color: #FFFFFF;
+}
+
+.sidebar-bottom .sidebar-item:hover {
+    border-color: var(--yellow);
+    background: #383838;
+    color: var(--yellow);
+}
+
+/* =====================================================
+   COLLAPSED SIDEBAR
+===================================================== */
 
 .collapsed .sidebar {
     width: 78px;
 }
 
 .collapsed .sidebar-text,
-.collapsed .sidebar-brand {
+.collapsed .sidebar-brand-text {
     display: none;
 }
 
 .collapsed .sidebar-item {
     justify-content: center;
+}
+
+.collapsed .sidebar-brand {
+    justify-content: center;
+    margin-left: 0;
+    margin-right: 0;
+}
+
+.collapsed .sidebar-nav {
+    padding: 9px 5px;
+}
+
+.collapsed .sidebar-nav .sidebar-item {
+    padding: 11px 5px;
+}
+
+.collapsed .sidebar-bottom {
+    padding: 10px 5px;
+}
+
+.collapsed .sidebar-logo {
+    width: 43px;
+    height: 43px;
 }
 
 /* =====================================================
@@ -380,7 +538,7 @@ form select:focus {
     min-height: 76px;
     background: var(--primary);
     border: 1px solid var(--primary);
-    border-radius: 12px;
+    border-radius: 13px;
     padding: 17px 24px;
     display: flex;
     justify-content: space-between;
@@ -435,13 +593,14 @@ form select:focus {
 .dh-hero {
     position: relative;
     min-height: 165px;
-    margin: 20px 0 25px;
+    margin: 24px 0 28px;
     padding: 30px 35px;
     overflow: hidden;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    border-radius: 13px;
+    border: 1px solid #B51F16;
+    border-radius: 15px;
     background: linear-gradient(110deg, #B51F16, #DA291C 55%, #A71912);
     color: white;
     box-shadow: 0 5px 15px rgba(218,41,28,.13);
@@ -557,8 +716,8 @@ form select:focus {
 .dh-stats {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 13px;
-    margin-bottom: 21px;
+    gap: 15px;
+    margin-bottom: 23px;
 }
 
 .dh-stat {
@@ -570,15 +729,15 @@ form select:focus {
     min-height: 115px;
     padding: 18px;
     background: white;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    box-shadow: var(--shadow);
+    border: 1px solid var(--container-border);
+    border-radius: 13px;
+    box-shadow: var(--container-shadow);
     transition: transform .2s, box-shadow .2s;
 }
 
 .dh-stat:hover {
-    transform: translateY(-3px);
-    box-shadow: 0 7px 17px rgba(0,0,0,.07);
+    transform: translateY(-2px);
+    box-shadow: 0 6px 15px rgba(0,0,0,.065);
 }
 
 .dh-stat-icon {
@@ -637,12 +796,14 @@ form select:focus {
 ===================================================== */
 
 .dh-panel {
-    margin-bottom: 18px;
-    padding: 22px;
+    width: 100%;
+    max-width: none;
+    margin: 0 0 22px;
+    padding: 23px;
     background: white;
-    border: 1px solid var(--border);
+    border: 1px solid var(--container-border);
     border-radius: 13px;
-    box-shadow: var(--shadow);
+    box-shadow: var(--container-shadow);
 }
 
 .dh-section-heading {
@@ -652,6 +813,8 @@ form select:focus {
     flex-wrap: wrap;
     gap: 12px;
     margin-bottom: 18px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--container-border-soft);
 }
 
 .dh-section-heading h2 {
@@ -683,7 +846,7 @@ form select:focus {
 .dh-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
+    gap: 13px;
 }
 
 .dh-link {
@@ -694,11 +857,12 @@ form select:focus {
     min-width: 0;
     min-height: 75px;
     padding: 13px;
-    background: #FAFAFA;
-    border: 1px solid var(--border);
+    background: #FFFFFF;
+    border: 1px solid var(--container-border-soft);
     border-radius: 10px;
     color: inherit;
     text-decoration: none;
+    box-shadow: none;
     transition: .2s ease;
 }
 
@@ -706,7 +870,7 @@ form select:focus {
     transform: translateY(-2px);
     background: #FFF8E8;
     border-color: var(--yellow);
-    box-shadow: 0 5px 13px rgba(0,0,0,.06);
+    box-shadow: 0 3px 9px rgba(0,0,0,.06);
 }
 
 .dh-link-icon {
@@ -735,891 +899,21 @@ form select:focus {
     font-size: 13px;
 }
 
-.dh-link-content span {
-    display: block;
-    color: #888;
-    font-size: 11px;
-    line-height: 1.4;
-}
-
-.dh-link-arrow {
-    flex-shrink: 0;
-    color: var(--primary);
-    font-size: 17px;
-}
-
-/* =====================================================
-   EMPLOYEE PROFILE
-===================================================== */
-
-.dh-profile {
-    border-top: 3px solid var(--primary);
-}
-
-.dh-employee-code {
-    display: inline-block;
-    padding: 8px 12px;
-    border-radius: 8px;
-    background: var(--primary-light);
-    color: var(--primary-dark);
-    font-size: 12px;
-    font-weight: bold;
-}
-
-.dh-profile-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
-}
-
-.dh-profile-item {
-    min-width: 0;
-    padding: 15px;
-    border: 1px solid var(--border);
-    border-radius: 9px;
-    background: #FAFAFA;
-}
-
-.dh-profile-item span {
-    display: block;
-    margin-bottom: 7px;
-    color: #888;
-    font-size: 11px;
-}
-
-.dh-profile-item strong {
-    display: block;
-    color: #333;
-    font-size: 13px;
-    overflow-wrap: anywhere;
-}
-
-/* =====================================================
-   APPLICANT APPLICATION
-===================================================== */
-
-.dh-application {
-    border-top: 3px solid var(--yellow);
-}
-
-.dh-status-label {
-    display: inline-block;
-    padding: 7px 11px;
-    background: #FFF3CD;
-    color: #856404;
-    border-radius: 20px;
-    font-size: 10px;
-    font-weight: bold;
-}
-
-.dh-application-details {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
-    margin-bottom: 18px;
-}
-
-.dh-application-details > div {
-    padding: 15px;
-    background: #FFFCF4;
-    border: 1px solid #F1E5C5;
-    border-radius: 10px;
-    min-width: 0;
-}
-
-.dh-application-details span {
-    display: block;
-    color: #8B8065;
-    font-size: 11px;
-    margin-bottom: 7px;
-}
-
-.dh-application-details strong {
-    display: block;
-    color: #39332A;
-    font-size: 14px;
-    overflow-wrap: anywhere;
-}
-
-.dh-application-status {
-    color: var(--primary) !important;
-}
-
-.dh-primary-link {
-    display: inline-block;
-    padding: 11px 17px;
-    background: var(--primary);
-    color: white;
-    text-decoration: none;
-    border-radius: 8px;
-    font-size: 12px;
-    font-weight: bold;
-}
-
-.dh-primary-link:hover {
-    background: var(--primary-dark);
-}
-
-/* =====================================================
-   NOTICES AND FOOTER
-===================================================== */
-
-.dh-note {
-    padding: 16px;
-    margin-bottom: 17px;
-    background: #FFF8E5;
-    border: 1px solid #F2DFA9;
-    border-left: 4px solid var(--yellow);
-    border-radius: 9px;
-    color: #695322;
-    font-size: 13px;
-    line-height: 1.6;
-}
-
-.dh-note p {
-    margin-bottom: 0;
-}
-
-.dh-muted {
-    color: #888;
-    font-size: 13px;
-    line-height: 1.6;
-}
-
-.dh-footer {
-    display: flex;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin-top: 25px;
-    padding: 17px 5px;
-    border-top: 1px solid var(--border);
-    color: #888;
-    font-size: 11px;
-}
-
-.dh-footer strong {
-    color: #555;
-}
-
-/* =====================================================
-   LOGOUT DIALOG
-===================================================== */
-
-.dh-dlg {
-    width: min(440px, 94vw);
-    padding: 25px;
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    box-shadow: 0 15px 50px rgba(0,0,0,.15);
-    background: white;
-}
-
-.dh-dlg::backdrop {
-    background: rgba(0,0,0,.55);
-}
-
-.dh-dlg h2 {
-    margin-top: 0;
-    color: var(--charcoal);
-}
-
-.dh-dlg > p {
-    color: var(--muted);
-    font-size: 13px;
-}
-
-.dh-actions {
-    display: flex;
-    justify-content: flex-end;
-    align-items: center;
-    gap: 9px;
-    flex-wrap: wrap;
-    margin-top: 20px;
-}
-
-.dh-actions form {
-    margin: 0;
-}
-
-.dh-btn {
-    padding: 10px 16px;
-    border: 1px solid var(--primary);
-    border-radius: 8px;
-    background: var(--primary);
-    color: white;
-    font-size: 13px;
-    font-weight: bold;
-    cursor: pointer;
-}
-
-.dh-btn:hover {
-    background: var(--primary-dark);
-}
-
-.dh-btn.alt {
-    background: var(--charcoal);
-    color: white;
-    border-color: var(--charcoal);
-}
-
-.dh-btn.alt:hover {
-    background: #414141;
-}
-
-/* =====================================================
-   GLOBAL MODULE BUTTONS
-===================================================== */
-
-/* PRIMARY ACTIONS */
-
-.action-btn,
-.primary-btn,
-.primary-button,
-.dh-primary-link,
-.dh-btn:not(.alt),
-.emp-btn,
-.re-btn:not(.soft):not(.small):not(.danger),
-.att-btn:not(.secondary):not(.danger),
-.leave-btn:not(.secondary):not(.danger),
-.pay-button:not(.secondary):not(.danger),
-.ot-btn:not(.alt):not(.danger),
-.bn-btn:not(.secondary):not(.danger),
-.pf-btn:not(.alt):not(.warn),
-.rp-btn:not(.secondary),
-.dialog-btn.confirm,
-button.primary,
-button[type="submit"],
-input[type="submit"] {
-    background: var(--primary);
-    color: white;
-    border: 1px solid var(--primary);
-    border-radius: 8px;
-    font-weight: 600;
-    transition: .2s ease;
-}
-
-.action-btn:hover,
-.primary-btn:hover,
-.primary-button:hover,
-.dh-primary-link:hover,
-.dh-btn:not(.alt):hover,
-.emp-btn:hover,
-.re-btn:not(.soft):not(.small):not(.danger):hover,
-.att-btn:not(.secondary):not(.danger):hover,
-.leave-btn:not(.secondary):not(.danger):hover,
-.pay-button:not(.secondary):not(.danger):hover,
-.ot-btn:not(.alt):not(.danger):hover,
-.bn-btn:not(.secondary):not(.danger):hover,
-.pf-btn:not(.alt):not(.warn):hover,
-.rp-btn:not(.secondary):hover,
-.dialog-btn.confirm:hover,
-button.primary:hover,
-button[type="submit"]:hover,
-input[type="submit"]:hover {
-    background: var(--primary-dark);
-    border-color: var(--primary-dark);
-    color: white;
-}
-
-/* SECONDARY AND CANCEL ACTIONS */
-
-.small-btn,
-.dialog-btn:not(.confirm),
-.dh-btn.alt,
-.secondary-btn,
-.cancel-btn,
-.re-btn.soft,
-.re-btn.small:not(.danger),
-.att-btn.secondary,
-.leave-btn.secondary,
-.pay-button.secondary,
-.ot-btn.alt,
-.bn-btn.secondary,
-.pf-btn.alt,
-.rp-btn.secondary,
-button.secondary {
-    background: var(--charcoal);
-    color: white;
-    border: 1px solid var(--charcoal);
-    border-radius: 8px;
-    font-weight: 600;
-    cursor: pointer;
-}
-
-.small-btn:hover,
-.dialog-btn:not(.confirm):hover,
-.dh-btn.alt:hover,
-.secondary-btn:hover,
-.cancel-btn:hover,
-.re-btn.soft:hover,
-.re-btn.small:not(.danger):hover,
-.att-btn.secondary:hover,
-.leave-btn.secondary:hover,
-.pay-button.secondary:hover,
-.ot-btn.alt:hover,
-.bn-btn.secondary:hover,
-.pf-btn.alt:hover,
-.rp-btn.secondary:hover,
-button.secondary:hover {
-    background: #414141;
-    color: white;
-}
-
-/* DANGER ACTIONS */
-
-.delete-btn,
-.danger-btn,
-.deactivate-btn,
-.re-btn.danger,
-.att-btn.danger,
-.leave-btn.danger,
-.pay-button.danger,
-.ot-btn.danger,
-.bn-btn.danger,
-.pf-btn.warn,
-button.danger {
-    background: var(--primary);
-    color: white;
-    border: 1px solid var(--primary);
-    border-radius: 8px;
-}
-
-.delete-btn:hover,
-.danger-btn:hover,
-.deactivate-btn:hover,
-.re-btn.danger:hover,
-.att-btn.danger:hover,
-.leave-btn.danger:hover,
-.pay-button.danger:hover,
-.ot-btn.danger:hover,
-.bn-btn.danger:hover,
-.pf-btn.warn:hover,
-button.danger:hover {
-    background: var(--primary-dark);
-}
-
-/* SMALL ACTION ICON BUTTONS */
-
-.dots-btn,
-.leave-dots,
-.ot-dots {
-    background: var(--charcoal);
-    color: white;
-    border: 1px solid var(--charcoal);
-    border-radius: 7px;
-}
-
-.dots-btn:hover,
-.leave-dots:hover,
-.ot-dots:hover {
-    background: #414141;
-}
-
-/* BUTTON TRANSITIONS */
-
-.dashboard-main button,
-.dashboard-main .btn,
-.dashboard-main input[type="button"],
-.dashboard-main input[type="reset"] {
-    transition: background .2s, border-color .2s, color .2s;
-}
-
-button:disabled,
-input:disabled,
-select:disabled,
-textarea:disabled {
-    opacity: .55;
-    cursor: not-allowed !important;
-}
-
-/* =====================================================
-   GLOBAL CARDS AND PANELS
-===================================================== */
-
-.dashboard-card,
-.dh-stat,
-.dh-panel,
-.stat-card,
-.card,
-.panel {
-    background: white;
-    border-color: var(--border);
-    border-radius: 12px;
-    box-shadow: var(--shadow);
-}
-
-/* =====================================================
-   GLOBAL TABLES
-===================================================== */
-
-table {
-    width: 100%;
-    border-collapse: collapse;
-    background: white;
-    color: var(--text);
-}
-
-table thead th {
-    padding: 13px 14px;
-    background: var(--charcoal);
-    color: white;
-    font-size: 13px;
-    font-weight: bold;
-    text-align: left;
-    white-space: nowrap;
-}
-
-table tbody td {
-    padding: 12px 14px;
-    color: var(--text);
-    font-size: 13px;
-    border-bottom: 1px solid var(--border);
-    vertical-align: middle;
-}
-
-table tbody tr:hover {
-    background: #FFF9E8;
-}
-
-table tbody tr:last-child td {
-    border-bottom: none;
-}
-
-/* =====================================================
-   GLOBAL FORM ELEMENTS
-===================================================== */
-
-input:not([type="checkbox"]):not([type="radio"]),
-select,
-textarea {
-    color: var(--text);
-    background: white;
-    border: 1px solid #DADADA;
-    border-radius: 8px;
-}
-
-input:not([type="checkbox"]):not([type="radio"]):focus,
-select:focus,
-textarea:focus {
-    border-color: var(--primary);
-    box-shadow: 0 0 0 3px rgba(218,41,28,.12);
-    outline: none;
-}
-
-input[type="checkbox"],
-input[type="radio"] {
-    accent-color: var(--primary);
-}
-
-textarea {
-    resize: vertical;
-}
-
-/* =====================================================
-   STATUS LABELS
-===================================================== */
-
-.status-active,
-.badge-active,
-.status-approved,
-.badge-approved {
-    background: var(--success-bg);
-    color: var(--success);
-}
-
-.status-pending,
-.badge-pending {
-    background: var(--warning-bg);
-    color: var(--warning);
-}
-
-.status-inactive,
-.badge-inactive,
-.status-rejected,
-.badge-rejected {
-    background: var(--danger-bg);
-    color: var(--primary-dark);
-}
-
-/* =====================================================
-   MODALS
-===================================================== */
-
-dialog,
-.modal,
-.modal-content {
-    border-radius: 12px;
-    border-color: var(--border);
-}
-
-dialog {
-    background: white;
-    color: var(--text);
-}
-
-dialog::backdrop {
-    background: rgba(0,0,0,.5);
-}
-
-/* =====================================================
-   GENERAL TEXT AND LINKS
-===================================================== */
-
-.muted,
-.text-muted {
-    color: var(--muted);
-}
-
-.dashboard-main h1,
-.dashboard-main h2,
-.dashboard-main h3,
-.dashboard-main h4,
-.dashboard-main h5 {
-    color: var(--charcoal);
-}
-
-.dashboard-main a:not(.sidebar-item):hover {
-    transition: color .2s;
-}
-
-/* =====================================================
-   RESPONSIVE TABLET
-===================================================== */
-
-@media (max-width: 1050px) {
-    .dh-stats {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .dh-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-}
-
-@media (max-width: 800px) {
-    .auth-wrapper {
-        grid-template-columns: 1fr;
-    }
-
-    .brand-panel {
-        padding: 35px;
-    }
-
-    .brand-panel h1 {
-        font-size: 30px;
-    }
-
-    .brand-note {
-        margin-top: 15px;
-    }
-
-    .form-panel {
-        padding: 30px;
-    }
-
-    .sidebar {
-        width: 78px;
-    }
-
-    .sidebar-text,
-    .sidebar-brand {
-        display: none;
-    }
-
-    .sidebar-item {
-        justify-content: center;
-    }
-
-    .dashboard-main,
-    .dashboard-main.dh {
-        padding: 17px;
-    }
-
-    .dh-profile-grid,
-    .dh-application-details {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-}
-
-/* =====================================================
-   RESPONSIVE MOBILE
-===================================================== */
-
-@media (max-width: 600px) {
-    .dashboard-main,
-    .dashboard-main.dh {
-        padding: 12px;
-    }
-
-    .dh-topbar {
-        padding: 14px;
-    }
-
-    .dh-brand-info strong {
-        font-size: 14px;
-    }
-
-    .dh-brand-info span {
-        font-size: 11px;
-    }
-
-    .dh-user-area {
-        font-size: 11px;
-    }
-
-    .dh-user-avatar {
-        width: 30px;
-        height: 30px;
-    }
-
-    .dh-hero {
-        min-height: 130px;
-        padding: 21px 17px;
-    }
-
-    .dh-hero h1 {
-        font-size: 23px;
-    }
-
-    .dh-hero p {
-        max-width: 230px;
-        font-size: 12px;
-    }
-
-    .dh-arches {
-        margin-right: 0;
-        font-size: 75px;
-    }
-
-    .dh-heading h2 {
-        font-size: 19px;
-    }
-
-    .dh-stats {
-        grid-template-columns: 1fr;
-        gap: 10px;
-    }
-
-    .dh-stat {
-        min-height: 90px;
-        padding: 14px;
-    }
-
-    .dh-stat-icon {
-        width: 54px;
-        height: 54px;
-        font-size: 23px;
-    }
-
-    .dh-stat-content strong {
-        font-size: 24px;
-    }
-
-    .dh-grid {
-        grid-template-columns: 1fr;
-    }
-
-    .dh-profile-grid,
-    .dh-application-details {
-        grid-template-columns: 1fr;
-    }
-
-    .dh-panel {
-        padding: 15px;
-    }
-
-    .dh-section-heading h2 {
-        font-size: 16px;
-    }
-
-    .dh-footer {
-        flex-direction: column;
-    }
-}
-
-@media (max-width: 380px) {
-    .sidebar {
-        width: 62px;
-        padding-left: 7px;
-        padding-right: 7px;
-    }
-
-    .dashboard-main,
-    .dashboard-main.dh {
-        padding: 9px;
-    }
-
-    .dh-arches {
-        font-size: 55px;
-    }
-
-    .dh-hero h1 {
-        font-size: 20px;
-    }
-
-    .dh-user-area {
-        gap: 5px;
-    }
-}
-
-/* LOGOUT CONFIRMATION - FINAL DESIGN */
-dialog.confirm-dialog {
-    width: min(400px, calc(100% - 32px));
-    padding: 28px;
-    border: 1px solid #e8e8e8;
-    border-radius: 16px;
-    background: #ffffff;
-    color: #252525;
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.22);
-}
-
-dialog.confirm-dialog::backdrop {
-    background: rgba(0, 0, 0, 0.58);
-    backdrop-filter: blur(2px);
-}
-
-dialog.confirm-dialog h3 {
-    margin: 0 0 10px;
-    color: #252525;
-    font-size: 20px;
-    font-weight: 750;
-}
-
-dialog.confirm-dialog p {
-    margin: 0;
-    color: #DA291C;
-    font-size: 14px;
-    line-height: 1.6;
-}
-
-dialog.confirm-dialog .dialog-actions {
-    display: flex;
-    justify-content: flex-end;
-    align-items: center;
-    gap: 10px;
-    margin-top: 25px;
-}
-
-dialog.confirm-dialog .dialog-actions form {
-    display: inline-flex;
-    margin: 0;
-}
-
-dialog.confirm-dialog .dialog-btn {
-    min-width: 100px;
-    padding: 11px 18px;
-    border: 1px solid #dedede !important;
-    border-radius: 8px;
-    background: #f2f2f2 !important;
-    color: #DA291C !important;
-    font-size: 13px;
-    font-weight: 700;
-    cursor: pointer;
-    transition: background .2s, transform .2s;
-}
-
-dialog.confirm-dialog .dialog-btn:hover {
-    background: #e5e5e5 !important;
-    transform: translateY(-1px);
-}
-
-dialog.confirm-dialog .dialog-btn.confirm {
-    border-color: #DA291C !important;
+/* FORCE MCDONALD'S RED ADMIN LOGOUT BUTTON */
+.sidebar-bottom button#openLogout.logout-sidebar,
+.sidebar-bottom .sidebar-item.logout-sidebar,
+button#openLogout.logout-sidebar {
     background: #DA291C !important;
-    color: #ffffff !important;
+    background-color: #DA291C !important;
+    border: 1px solid #DA291C !important;
+    color: #FFFFFF !important;
 }
 
-dialog.confirm-dialog .dialog-btn.confirm:hover {
-    border-color: #b91f15 !important;
-    background: #b91f15 !important;
-}
-
-@media (max-width: 420px) {
-    dialog.confirm-dialog .dialog-actions {
-        flex-direction: column-reverse;
-        align-items: stretch;
-    }
-
-    dialog.confirm-dialog .dialog-actions form,
-    dialog.confirm-dialog .dialog-btn {
-        width: 100%;
-    }
-}
-
-/* =====================================================
-   MCDONALD'S BRAND FONT
-===================================================== */
-
-@font-face {
-    font-family: 'McLawsuit';
-    src: url('../assets/fonts/mclawsui.ttf') format('truetype');
-    font-weight: normal;
-    font-style: normal;
-    font-display: swap;
-}
-
-/* Branding typography only */
-.sidebar-brand-text strong,
-.dh-brand-info strong,
-.brand-panel h1,
-.small-brand {
-    font-family: 'McLawsuit', Arial, sans-serif;
-}
-
-/* =====================================================
-   GOLDEN ARCHES SIDEBAR LOGO
-===================================================== */
-
-.sidebar-brand {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-height: 65px;
-}
-
-.sidebar-logo {
-    width: 48px;
-    height: 48px;
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.sidebar-logo svg {
-    display: block;
-    width: 100%;
-    height: 100%;
-}
-
-.sidebar-brand-text {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-}
-
-.sidebar-brand-text strong {
-    color: #FFC72C;
-    font-size: 19px;
-}
-
-.sidebar-brand-text span {
-    color: #FFFFFF;
-    font-size: 11px;
-}
-
-.collapsed .sidebar-brand {
-    justify-content: center;
-    margin-left: 0;
-    margin-right: 0;
-}
-
-.collapsed .sidebar-brand-text {
-    display: none;
-}
-
-.collapsed .sidebar-logo {
-    width: 43px;
-    height: 43px;
+.sidebar-bottom button#openLogout.logout-sidebar:hover,
+.sidebar-bottom .sidebar-item.logout-sidebar:hover,
+button#openLogout.logout-sidebar:hover {
+    background: #B51F16 !important;
+    background-color: #B51F16 !important;
+    border: 1px solid #FFC72C !important;
+    color: #FFFFFF !important;
 }

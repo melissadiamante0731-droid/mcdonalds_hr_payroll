@@ -1,4 +1,3 @@
-
 <?php
 require_once __DIR__ . '/../includes/auth.php';
 
@@ -871,7 +870,7 @@ $roleLabel = ucwords(
 ===================================== */
 
 .gc {
-    color: #29382d;
+    color: #283b2e;
 }
 
 .gc * {
@@ -891,12 +890,12 @@ $roleLabel = ucwords(
 .gc-muted {
     font-size: 13px;
     line-height: 1.6;
-    color: #708074;
+    color: #718075;
 }
 
 .gc-card {
     background: #ffffff;
-    border: 1px solid #e1e9e2;
+    border: 1px solid #e0e9e2;
     border-radius: 14px;
     padding: 20px;
     margin-bottom: 15px;
@@ -931,7 +930,7 @@ $roleLabel = ucwords(
     min-height: 43px;
     padding: 11px;
     border-radius: 9px;
-    border: 1px solid #d9e5dc;
+    border: 1px solid #dbe5dd;
     background: white;
     font: inherit;
     font-size: 13px;
@@ -939,7 +938,7 @@ $roleLabel = ucwords(
 
 .gc-grid input:focus,
 .gc-grid select:focus {
-    outline: 2px solid #aac5af;
+    outline: 2px solid #a7c3ae;
     outline-offset: 1px;
 }
 
@@ -996,7 +995,7 @@ $roleLabel = ucwords(
 
 .gc .gc-checks input[type="checkbox"]:focus-visible,
 .gc-dlg input[type="checkbox"]:focus-visible {
-    outline: 2px solid #64846a;
+    outline: 2px solid #62846a;
     outline-offset: 3px;
 }
 
@@ -1009,7 +1008,7 @@ $roleLabel = ucwords(
     align-items: center;
     justify-content: center;
     min-height: 41px;
-    background: #63856b;
+    background: #62846a;
     color: white;
     border: 0;
     border-radius: 9px;
@@ -1022,16 +1021,16 @@ $roleLabel = ucwords(
 }
 
 .gc-btn:hover {
-    background: #4d7055;
+    background: #53745b;
 }
 
 .gc-btn.alt {
-    background: #eaf1eb;
-    color: #47684e;
+    background: #ecf3ed;
+    color: #43684b;
 }
 
 .gc-btn.alt:hover {
-    background: #dce9df;
+    background: #e0e9e2;
 }
 
 .gc-btn:disabled {
@@ -1046,21 +1045,21 @@ $roleLabel = ucwords(
 .gc-alert {
     padding: 13px 15px;
     border-radius: 10px;
-    background: #fff4df;
-    color: #785b32;
+    background: #fff4e5;
+    color: #795e36;
     margin-bottom: 15px;
     font-size: 13px;
     line-height: 1.6;
 }
 
 .gc-alert.error {
-    background: #fbe7e7;
-    color: #923c3c;
+    background: #fce9e9;
+    color: #913c3c;
 }
 
 .gc-alert.success {
-    background: #e3f1e5;
-    color: #326d42;
+    background: #e8f3e8;
+    color: #346b42;
 }
 
 /* =====================================
@@ -1080,7 +1079,7 @@ $roleLabel = ucwords(
 .gc-table th,
 .gc-table td {
     padding: 12px 10px;
-    border-bottom: 1px solid #ebf0eb;
+    border-bottom: 1px solid #ecf0ec;
     text-align: left;
     font-size: 12px;
     vertical-align: middle;
@@ -1088,17 +1087,17 @@ $roleLabel = ucwords(
 
 .gc-table th {
     background: #f7faf7;
-    color: #607665;
+    color: #607466;
     font-weight: 700;
 }
 
 .gc-table tbody tr:hover {
-    background: #fafcf9;
+    background: #f7faf7;
 }
 
 .gc-table td small {
     display: block;
-    color: #718374;
+    color: #738174;
     margin-top: 5px;
 }
 
@@ -1109,16 +1108,16 @@ $roleLabel = ucwords(
 .gc-pill {
     display: inline-block;
     border-radius: 16px;
-    background: #fdf0df;
-    color: #805f36;
+    background: #fff0dc;
+    color: #806337;
     padding: 5px 10px;
     font-size: 11px;
     font-weight: 700;
 }
 
 .gc-pill.applied {
-    background: #e4f1e5;
-    color: #376945;
+    background: #e7f2e9;
+    color: #396b47;
 }
 
 /* =====================================
@@ -1129,15 +1128,15 @@ $roleLabel = ucwords(
     width: min(510px, 94vw);
     max-height: 90vh;
     overflow-y: auto;
-    border: 1px solid #dce5dc;
+    border: 1px solid #dce6dd;
     border-radius: 14px;
     padding: 23px;
-    color: #29382d;
+    color: #283b2e;
     background: white;
 }
 
 .gc-dlg::backdrop {
-    background: rgba(15, 30, 18, 0.55);
+    background: rgba(15, 29, 19, 0.56);
 }
 
 .gc-dlg h2 {
@@ -1149,7 +1148,7 @@ $roleLabel = ucwords(
     width: 100%;
     min-height: 43px;
     padding: 11px;
-    border: 1px solid #d6e4d9;
+    border: 1px solid #d9e4db;
     border-radius: 9px;
     background: white;
     font: inherit;
