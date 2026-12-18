@@ -741,8 +741,34 @@ foreach ($employees as $employee) {
 }
 
 .small-btn.warning {
-    background: #f9e7e7;
-    color: #a23f3f;
+    background: #92400E;
+    color: #FFFFFF;
+    border-color: #92400E;
+}
+
+.small-btn.warning:hover {
+    background: #78350F;
+    border-color: #78350F;
+}
+
+.small-btn.edit-btn {
+    background: #2563EB;
+    color: #FFFFFF;
+    border-color: #2563EB;
+}
+
+.small-btn.edit-btn:hover {
+    background: #1D4ED8;
+}
+
+.small-btn.reactivate-btn {
+    background: #059669;
+    color: #FFFFFF;
+    border-color: #059669;
+}
+
+.small-btn.reactivate-btn:hover {
+    background: #047857;
 }
 
 .toolbar {
@@ -816,13 +842,13 @@ foreach ($employees as $employee) {
 }
 
 .pill.active {
-    background: var(--light-green);
-    color: var(--green-dark);
+    background: #DCFCE7;
+    color: #15803D;
 }
 
 .pill.inactive {
-    background: #f9e7e7;
-    color: #a23f3f;
+    background: #6B7280;
+    color: #FFFFFF;
 }
 
 .notice {
@@ -1128,7 +1154,7 @@ tr[hidden] {
                                 <div class="actions">
 
                                     <button
-                                        class="small-btn"
+                                        class="small-btn edit-btn"
                                         type="button"
                                         data-record="<?= escape($data) ?>"
                                         onclick="editEmployee(this)"
@@ -1139,7 +1165,7 @@ tr[hidden] {
                                     <button
                                         class="small-btn <?= $e['employment_status'] === 'Active'
                                             ? 'warning'
-                                            : '' ?>"
+                                            : 'reactivate-btn' ?>"
                                         type="button"
                                         data-id="<?= (int) $e['id'] ?>"
                                         data-name="<?= escape($e['full_name']) ?>"

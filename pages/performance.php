@@ -814,6 +814,30 @@ $labels = [
     color: #FFFFFF;
 }
 
+.pf-btn.save-draft {
+    background: #64748B;
+    border-color: #64748B;
+    color: #FFFFFF;
+}
+
+.pf-btn.save-draft:hover {
+    background: #475569;
+    border-color: #475569;
+    color: #FFFFFF;
+}
+
+.pf-btn.clear-btn {
+    background: #94A3B8;
+    border-color: #94A3B8;
+    color: #FFFFFF;
+}
+
+.pf-btn.clear-btn:hover {
+    background: #64748B;
+    border-color: #64748B;
+    color: #FFFFFF;
+}
+
 .pf-btn.alt {
     background: #FFC72C;
     border-color: #FFC72C;
@@ -1439,7 +1463,7 @@ $labels = [
                 <div class="pf-actions pf-span">
 
                     <button
-                        class="pf-btn alt"
+                        class="pf-btn save-draft"
                         type="submit"
                         name="submit_mode"
                         value="draft"
@@ -1532,7 +1556,7 @@ $labels = [
                 </button>
 
                 <a
-                    class="pf-btn alt"
+                    class="pf-btn clear-btn"
                     href="performance.php"
                 >
                     Clear

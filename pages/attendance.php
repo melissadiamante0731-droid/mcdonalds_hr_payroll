@@ -1032,8 +1032,12 @@ foreach ($shifts as $shift) {
 }
 
 .att-small-btn.delete {
-    background: #f9e7e7;
-    color: #9b3434;
+    background: #DA291C;
+    color: #ffffff;
+}
+
+.att-small-btn.delete:hover:not(:disabled) {
+    background: #B51F16;
 }
 
 .att-small-btn.delete:disabled {

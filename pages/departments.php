@@ -490,6 +490,32 @@ $roleLabel = ucwords(
 
     <link rel="stylesheet" href="../css/departments.css">
 
+    <style>
+        /* Match the Edit button used in Employees and Benefits. */
+        .department-edit-btn {
+            background: #2563EB !important;
+            color: #FFFFFF !important;
+            border-color: #2563EB !important;
+        }
+
+        .department-edit-btn:hover {
+            background: #1D4ED8 !important;
+            border-color: #1D4ED8 !important;
+        }
+
+        /* Match the brown Deactivate button used elsewhere. */
+        .department-deactivate-btn {
+            background: #92400E !important;
+            color: #FFFFFF !important;
+            border-color: #92400E !important;
+        }
+
+        .department-deactivate-btn:hover {
+            background: #78350F !important;
+            border-color: #78350F !important;
+        }
+    </style>
+
 </head>
 
 <body class="theme-management">

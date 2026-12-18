@@ -151,16 +151,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $pdo->beginTransaction();
 
-            /*
-             * CHECK DUPLICATE EMAIL
-             *
-             * This intentionally checks all user records,
-             * including soft-deleted and archived accounts.
-             *
-             * The email column has a UNIQUE constraint,
-             * so archived accounts still reserve their email.
-             */
-
             $stmt = $pdo->prepare(
                 'SELECT id
                  FROM users
@@ -299,7 +289,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
             }
 
-            // CHANGE ROLE AND DEPARTMENT
             if ($action === 'update_role') {
                 $newRole = (string) (
                     $_POST['role'] ?? ''
@@ -419,7 +408,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $message = 'Department assignment updated successfully.';
                 }
 
-            // ACTIVATE / DEACTIVATE
             } elseif ($action === 'toggle_status') {
                 $active =
                     (int) $account['is_active'] === 1
@@ -472,7 +460,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ? 'Account activated.'
                     : 'Account deactivated.';
 
-            // DELETE ACCOUNT (SOFT DELETE)
             } else {
                 $stmt = $pdo->prepare(
                     'UPDATE users
@@ -523,14 +510,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         error_log($e->getMessage());
-
-        /*
-         * HANDLE MYSQL DUPLICATE EMAIL ERROR
-         *
-         * MySQL error 1062 means duplicate entry.
-         * We check the affected key so other database
-         * constraint errors are not mislabeled as email errors.
-         */
 
         $driverCode = (int) ($e->errorInfo[1] ?? 0);
 
@@ -602,10 +581,6 @@ $accounts = $pdo->query(
      ORDER BY u.id DESC'
 )->fetchAll();
 
-/*
- * ACCOUNT COUNTS
- * Active Accounts are counted directly from the database.
- */
 $total = count($accounts);
 
 $active = (int) $pdo->query(
@@ -649,7 +624,6 @@ $events = $pdo->query(
 <link rel="stylesheet" href="../css/style.css">
 
 <style>
-/* MAIN CONTENT CONTAINER */
 .dashboard-layout {
     min-height: 100vh;
 }
@@ -668,7 +642,6 @@ $events = $pdo->query(
     box-sizing: border-box;
 }
 
-/* PAGE HEADING */
 .users-title {
     margin: 28px 0 20px;
 }
@@ -678,7 +651,6 @@ $events = $pdo->query(
     margin: 0 0 7px;
 }
 
-/* STATISTICS CARDS */
 .users-stats {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -709,7 +681,6 @@ $events = $pdo->query(
     margin-top: 7px;
 }
 
-/* WHITE PANELS AND BORDERS */
 .users-panel {
     display: block;
     width: 100%;
@@ -727,7 +698,6 @@ $events = $pdo->query(
     margin: 0 0 15px;
 }
 
-/* CREATE USER FORM */
 .user-form {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -760,10 +730,11 @@ $events = $pdo->query(
     grid-column: 1 / -1;
 }
 
+/* SAVE BUTTON - GREEN */
 .user-primary {
-    background: var(--green);
-    color: white;
-    border: 0;
+    background: #16A34A;
+    color: #FFFFFF;
+    border: 1px solid #16A34A;
     border-radius: 9px;
     padding: 12px 19px;
     font-weight: bold;
@@ -772,10 +743,10 @@ $events = $pdo->query(
 }
 
 .user-primary:hover {
-    background: var(--green-dark);
+    background: #15803D;
+    border-color: #15803D;
 }
 
-/* SEARCH */
 .user-search {
     min-height: 45px;
     width: min(100%, 380px);
@@ -786,7 +757,6 @@ $events = $pdo->query(
     box-sizing: border-box;
 }
 
-/* TABLE */
 .user-scroll {
     width: 100%;
     overflow-x: auto;
@@ -847,18 +817,42 @@ $events = $pdo->query(
 
 /* BUTTONS */
 .small-btn {
-    border: 1px solid var(--border);
-    background: var(--light-green);
-    color: var(--green-dark);
+    border: 1px solid #16A34A;
+    background: #16A34A;
+    color: #FFFFFF;
     padding: 9px 12px;
     border-radius: 8px;
     cursor: pointer;
     font-weight: 600;
 }
 
-.small-btn.danger {
-    background: #f9e7e7;
-    color: #a23f3f;
+.small-btn:hover {
+    border-color: #15803D;
+    background: #15803D;
+}
+
+/* DEACTIVATE - BROWN */
+.small-btn.deactivate-btn {
+    border-color: #92400E;
+    background: #92400E;
+    color: #FFFFFF;
+}
+
+.small-btn.deactivate-btn:hover {
+    border-color: #78350F;
+    background: #78350F;
+}
+
+/* DELETE - RED */
+.small-btn.delete-btn {
+    border-color: #DA291C;
+    background: #DA291C;
+    color: #FFFFFF;
+}
+
+.small-btn.delete-btn:hover {
+    border-color: #B51F16;
+    background: #B51F16;
 }
 
 /* STATUS */
@@ -866,15 +860,15 @@ $events = $pdo->query(
     display: inline-block;
     padding: 7px 12px;
     border-radius: 20px;
-    background: var(--light-green);
-    color: var(--green-dark);
+    background: #DCFCE7;
+    color: #15803D;
     font-size: 13px;
     font-weight: bold;
 }
 
 .user-tag.inactive {
-    background: #f9e7e7;
-    color: #a23f3f;
+    background: #6B7280;
+    color: #FFFFFF;
 }
 
 /* NOTIFICATIONS */
@@ -886,9 +880,9 @@ $events = $pdo->query(
 }
 
 .user-notice.success {
-    background: var(--light-green);
-    border-color: #cce6d2;
-    color: var(--green-dark);
+    background: #DCFCE7;
+    border-color: #BBF7D0;
+    color: #15803D;
 }
 
 .user-notice.error {
@@ -1011,26 +1005,28 @@ tr[hidden] {
     transform: translateY(1px);
 }
 
+/* CONFIRM BUTTON - GREEN */
 .dialog-btn.confirm {
-    border-color: var(--green);
-    background: var(--green);
-    color: #ffffff;
+    border-color: #16A34A;
+    background: #16A34A;
+    color: #FFFFFF;
 }
 
 .dialog-btn.confirm:hover {
-    border-color: var(--green-dark);
-    background: var(--green-dark);
+    border-color: #15803D;
+    background: #15803D;
 }
 
+/* DELETE CONFIRMATION - RED */
 .dialog-btn.confirm.danger {
-    border-color: #B42318;
-    background: #C62828;
-    color: #ffffff;
+    border-color: #DA291C;
+    background: #DA291C;
+    color: #FFFFFF;
 }
 
 .dialog-btn.confirm.danger:hover {
-    border-color: #991B1B;
-    background: #A91F1F;
+    border-color: #B51F16;
+    background: #B51F16;
 }
 
 /* RESPONSIVE */
@@ -1112,7 +1108,6 @@ tr[hidden] {
                 </div>
             <?php endif; ?>
 
-            <!-- STATISTICS -->
             <div class="users-stats">
 
                 <div class="dashboard-card">
@@ -1132,7 +1127,6 @@ tr[hidden] {
 
             </div>
 
-            <!-- CREATE ACCOUNT -->
             <section class="dashboard-card users-panel">
                 <h2>Create Internal Account</h2>
 
@@ -1249,7 +1243,6 @@ tr[hidden] {
                 </form>
             </section>
 
-            <!-- ALL USER ACCOUNTS -->
             <section class="dashboard-card users-panel">
                 <h2>All User Accounts</h2>
 
@@ -1435,7 +1428,7 @@ tr[hidden] {
                                         <?php else: ?>
                                             <button
                                                 type="button"
-                                                class="small-btn <?= (int) $a['is_active'] ? 'danger' : '' ?>"
+                                                class="small-btn <?= (int) $a['is_active'] ? 'deactivate-btn' : '' ?>"
                                                 data-id="<?= (int) $a['id'] ?>"
                                                 data-name="<?= escape($a['full_name']) ?>"
                                                 data-action="toggle_status"
@@ -1449,7 +1442,7 @@ tr[hidden] {
 
                                             <button
                                                 type="button"
-                                                class="small-btn danger"
+                                                class="small-btn delete-btn"
                                                 data-id="<?= (int) $a['id'] ?>"
                                                 data-name="<?= escape($a['full_name']) ?>"
                                                 data-action="delete_user"
@@ -1478,7 +1471,6 @@ tr[hidden] {
                 </p>
             </section>
 
-            <!-- AUDIT LOG -->
             <section class="dashboard-card users-panel">
                 <h2>Recent Account Activity</h2>
 
@@ -1517,7 +1509,6 @@ tr[hidden] {
     </main>
 </div>
 
-<!-- ACCOUNT ACTION CONFIRMATION -->
 <dialog class="confirm-dialog" id="accountDialog">
 
     <h3 id="accountTitle">Confirm Account Action</h3>
@@ -1564,7 +1555,6 @@ tr[hidden] {
     </div>
 </dialog>
 
-<!-- LOGOUT CONFIRMATION -->
 <dialog class="confirm-dialog" id="logoutDialog">
 
     <h3>Confirm Logout</h3>
@@ -1595,20 +1585,17 @@ tr[hidden] {
 </dialog>
 
 <script>
-// COLLAPSIBLE SIDEBAR
 document.getElementById('sidebarToggle')
     .addEventListener('click', () => {
         document.body.classList.toggle('collapsed');
     });
 
-// LOGOUT
 document.getElementById('openLogout')
     .addEventListener('click', () => {
         document.getElementById('logoutDialog')
             .showModal();
     });
 
-// CREATE ACCOUNT DEPARTMENT DROPDOWN
 const createRole = document.getElementById('role');
 
 const createDepartmentField =
@@ -1637,7 +1624,6 @@ createRole.addEventListener(
 
 updateCreateDepartment();
 
-// TABLE ROLE / DEPARTMENT DROPDOWNS
 document.querySelectorAll('.user-role-form').forEach(form => {
     const roleSelect =
         form.querySelector('.row-role-select');
@@ -1666,7 +1652,6 @@ document.querySelectorAll('.user-role-form').forEach(form => {
     updateRowDepartment();
 });
 
-// ACCOUNT CONFIRMATION
 function confirmUserAction(button) {
     const verb = button.dataset.verb;
 
@@ -1708,7 +1693,6 @@ function confirmUserAction(button) {
         .showModal();
 }
 
-// SEARCH ACCOUNTS
 document.getElementById('userSearch')
     .addEventListener('input', function () {
 

@@ -1110,14 +1110,20 @@ $pageTitle = 'Recruitment Management';
             background: #e2e7e1;
         }
 
-        .re-btn-success {
-            background: #e7f0e8;
-            color: #426448;
+        .re-btn-success,
+        .re-btn-open {
+            background: #166534;
+            color: #FFFFFF;
+        }
+
+        .re-btn-close {
+            background: #F97316;
+            color: #FFFFFF;
         }
 
         .re-btn-danger {
-            background: #fff0ee;
-            color: #b42318;
+            background: #64748B;
+            color: #FFFFFF;
         }
 
         .re-btn-dark {
@@ -1749,7 +1755,7 @@ $pageTitle = 'Recruitment Management';
                                                         <input type="hidden" name="action" value="toggle_opening">
                                                         <input type="hidden" name="opening_id" value="<?= (int)$opening['id'] ?>">
 
-                                                        <button type="submit" class="re-btn re-btn-secondary">
+                                                        <button type="submit" class="re-btn <?= $isOpen ? 're-btn-close' : 're-btn-open' ?>">
                                                             <?= $isOpen ? 'Close' : 'Reopen' ?>
                                                         </button>
                                                     </form>

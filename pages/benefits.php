@@ -1,4 +1,3 @@
-
 <?php
 require_once __DIR__ . '/../includes/auth.php';
 
@@ -673,14 +672,41 @@ $roleLabel = ucwords(str_replace('_', ' ', $role));
     background: #444444;
 }
 
+.bn-btn.edit-btn {
+    background: #2563EB;
+    color: #FFFFFF;
+    border: 1px solid #2563EB;
+}
+
+.bn-btn.edit-btn:hover {
+    background: #1D4ED8;
+    border-color: #1D4ED8;
+    color: #FFFFFF;
+}
+
 .bn-btn.danger {
-    background: #fff;
-    color: #DA291C;
-    border: 1px solid #DA291C;
+    background: #92400E;
+    color: #FFFFFF;
+    border: 1px solid #92400E;
 }
 
 .bn-btn.danger:hover {
-    background: #FCEAE8;
+    background: #78350F;
+    border-color: #78350F;
+    color: #FFFFFF;
+}
+
+/* CLEAR BUTTON */
+.bn-btn.clear-btn {
+    background: #94A3B8;
+    color: #FFFFFF;
+    border: 1px solid #94A3B8;
+}
+
+.bn-btn.clear-btn:hover {
+    background: #64748B;
+    border-color: #64748B;
+    color: #FFFFFF;
 }
 
 .bn-stats {
@@ -809,15 +835,15 @@ $roleLabel = ucwords(str_replace('_', ' ', $role));
     display: inline-block;
     border-radius: 20px;
     padding: 5px 9px;
-    background: #FFF1C2;
-    color: #765600;
+    background: #DCFCE7;
+    color: #15803D;
     font-size: 11px;
     font-weight: 700;
 }
 
 .bn-tag.inactive {
-    background: #eeeeee;
-    color: #666666;
+    background: #6B7280;
+    color: #FFFFFF;
 }
 
 .bn-dialog {
@@ -1054,7 +1080,7 @@ $roleLabel = ucwords(str_replace('_', ' ', $role));
                                 <td>
                                     <button
                                         type="button"
-                                        class="bn-btn secondary"
+                                        class="bn-btn edit-btn"
                                         data-edit-type
                                         data-id="<?= (int)$t['id'] ?>"
                                         data-name="<?= escape($t['benefit_name']) ?>"
@@ -1119,7 +1145,7 @@ $roleLabel = ucwords(str_replace('_', ' ', $role));
 
                 <button class="bn-btn" type="submit">Search</button>
 
-                <a href="benefits.php" class="bn-btn secondary">
+                <a href="benefits.php" class="bn-btn clear-btn">
                     Clear
                 </a>
             </form>
@@ -1181,7 +1207,7 @@ $roleLabel = ucwords(str_replace('_', ' ', $role));
                                     <div class="bn-actions">
 
                                         <button
-                                            class="bn-btn secondary"
+                                            class="bn-btn edit-btn"
                                             type="button"
                                             data-edit-enrollment
                                             data-id="<?= (int)$r['id'] ?>"

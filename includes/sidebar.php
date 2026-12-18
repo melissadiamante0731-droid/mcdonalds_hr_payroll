@@ -265,33 +265,170 @@ $navIsActive = static function (
 ?>
 
 <style>
-/* McDonald's themed logout button */
-#mainSidebar .logout-sidebar {
+html body #mainSidebar .sidebar-bottom button#openLogout.logout-sidebar {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 14px !important;
+    width: 100% !important;
+    min-height: 47px !important;
+    margin: 0 !important;
+    padding: 11px 12px !important;
     background: #DA291C !important;
-    color: #FFFFFF !important;
+    background-color: #DA291C !important;
     border: 1px solid #DA291C !important;
-    border-radius: 10px !important;
-    margin: 8px 10px !important;
-    width: calc(100% - 20px) !important;
-    transition: background 0.2s ease, border-color 0.2s ease,
-                transform 0.2s ease !important;
+    border-radius: 9px !important;
+    color: #FFFFFF !important;
+    font-family: Arial, Helvetica, sans-serif !important;
+    font-size: 15px !important;
+    font-weight: bold !important;
+    text-align: left !important;
+    text-decoration: none !important;
+    box-shadow: 0 3px 8px rgba(218, 41, 28, .20) !important;
+    cursor: pointer !important;
+    transition:
+        background .2s ease,
+        background-color .2s ease,
+        border-color .2s ease,
+        box-shadow .2s ease,
+        transform .2s ease !important;
 }
 
-#mainSidebar .logout-sidebar .sidebar-icon,
-#mainSidebar .logout-sidebar .sidebar-text {
+html body #mainSidebar .sidebar-bottom button#openLogout.logout-sidebar .sidebar-icon {
+    display: inline-block !important;
+    width: 26px !important;
+    flex-shrink: 0 !important;
+    color: #FFFFFF !important;
+    font-size: 21px !important;
+    text-align: center !important;
+}
+
+html body #mainSidebar .sidebar-bottom button#openLogout.logout-sidebar .sidebar-text {
+    display: inline-block !important;
+    color: #FFFFFF !important;
+    font-weight: bold !important;
+}
+
+html body #mainSidebar .sidebar-bottom button#openLogout.logout-sidebar:hover {
+    background: #B82016 !important;
+    background-color: #B82016 !important;
+    border-color: #FFC72C !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 4px 11px rgba(181, 31, 22, .25) !important;
+    transform: translateY(-1px) !important;
+}
+
+html body #mainSidebar .sidebar-bottom button#openLogout.logout-sidebar:hover .sidebar-icon,
+html body #mainSidebar .sidebar-bottom button#openLogout.logout-sidebar:hover .sidebar-text {
     color: #FFFFFF !important;
 }
 
-#mainSidebar .logout-sidebar:hover {
+html body #mainSidebar .sidebar-bottom button#openLogout.logout-sidebar:active {
     background: #B82016 !important;
+    background-color: #B82016 !important;
     border-color: #B82016 !important;
     color: #FFFFFF !important;
-    transform: translateY(-1px);
+    transform: translateY(0) !important;
 }
 
-#mainSidebar .logout-sidebar:focus-visible {
+html body #mainSidebar .sidebar-bottom button#openLogout.logout-sidebar:focus-visible {
     outline: 3px solid #FFC72C !important;
-    outline-offset: 3px;
+    outline-offset: 3px !important;
+}
+
+html body .collapsed #mainSidebar .sidebar-bottom button#openLogout.logout-sidebar {
+    justify-content: center !important;
+    padding: 11px 5px !important;
+}
+
+html body .collapsed #mainSidebar .sidebar-bottom button#openLogout.logout-sidebar .sidebar-text {
+    display: none !important;
+}
+
+/* LOGOUT CONFIRMATION DIALOG */
+.logout-confirm-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 99999;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(0, 0, 0, .60);
+}
+
+.logout-confirm-overlay.show {
+    display: flex;
+}
+
+.logout-confirm-dialog {
+    width: 100%;
+    max-width: 400px;
+    padding: 28px;
+    border-radius: 14px;
+    background: #FFFFFF;
+    box-shadow: 0 15px 45px rgba(0, 0, 0, .25);
+    text-align: center;
+    font-family: Arial, Helvetica, sans-serif;
+}
+
+.logout-confirm-icon {
+    width: 58px;
+    height: 58px;
+    margin: 0 auto 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: #FCEAE8;
+    color: #DA291C;
+    font-size: 30px;
+}
+
+.logout-confirm-dialog h2 {
+    margin: 0 0 10px;
+    color: #252525;
+    font-size: 21px;
+}
+
+.logout-confirm-dialog p {
+    margin: 0 0 24px;
+    color: #64748B;
+    font-size: 14px;
+    line-height: 1.6;
+}
+
+.logout-confirm-actions {
+    display: flex;
+    gap: 10px;
+}
+
+.logout-confirm-actions button {
+    flex: 1;
+    min-height: 42px;
+    border: 0;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+.logout-cancel-btn {
+    background: #94A3B8;
+    color: #FFFFFF;
+}
+
+.logout-confirm-btn {
+    background: #DA291C;
+    color: #FFFFFF;
+}
+
+.logout-cancel-btn:hover {
+    background: #64748B;
+}
+
+.logout-confirm-btn:hover {
+    background: #B51F16;
 }
 </style>
 
@@ -379,3 +516,88 @@ $navIsActive = static function (
     </div>
 
 </aside>
+
+<!-- LOGOUT CONFIRMATION -->
+<div
+    class="logout-confirm-overlay"
+    id="logoutConfirmOverlay"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="logoutConfirmTitle"
+    aria-describedby="logoutConfirmMessage"
+>
+    <div class="logout-confirm-dialog">
+
+        <div class="logout-confirm-icon" aria-hidden="true">⇥</div>
+
+        <h2 id="logoutConfirmTitle">Confirm Logout</h2>
+
+        <p id="logoutConfirmMessage">
+            Are you sure you want to log out of your account?
+        </p>
+
+        <!-- FIXED LOGOUT DESTINATION -->
+        <form action="/mcdonalds_hr_payroll/logout.php" method="POST">
+            <input
+                type="hidden"
+                name="csrf_token"
+                value="<?= escape(csrf_token()) ?>"
+            >
+
+            <div class="logout-confirm-actions">
+                <button
+                    type="button"
+                    class="logout-cancel-btn"
+                    id="cancelLogout"
+                >
+                    Cancel
+                </button>
+
+                <button
+                    type="submit"
+                    class="logout-confirm-btn"
+                >
+                    Yes, Log Out
+                </button>
+            </div>
+        </form>
+
+    </div>
+</div>
+
+<script>
+(function () {
+    const openButton = document.getElementById('openLogout');
+    const overlay = document.getElementById('logoutConfirmOverlay');
+    const cancelButton = document.getElementById('cancelLogout');
+
+    if (!openButton || !overlay || !cancelButton) {
+        return;
+    }
+
+    function openLogoutDialog() {
+        overlay.classList.add('show');
+        cancelButton.focus();
+    }
+
+    function closeLogoutDialog() {
+        overlay.classList.remove('show');
+        openButton.focus();
+    }
+
+    openButton.addEventListener('click', openLogoutDialog);
+    cancelButton.addEventListener('click', closeLogoutDialog);
+
+    overlay.addEventListener('click', function (event) {
+        if (event.target === overlay) {
+            closeLogoutDialog();
+        }
+    });
+
+    document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && overlay.classList.contains('show')) {
+            closeLogoutDialog();
+        }
+    });
+})();
+</script>
